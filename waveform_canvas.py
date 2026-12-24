@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""
+Canvas de waveform estilo Audacity para o Stem Separator.
+
+Desenha a forma de onda do arquivo carregado (barras min/max por bloco),
+com trecho já tocado em cor de destaque, linha de posição e clique/arraste
+para seek. Usa tkinter puro embutido no CustomTkinter.
+"""
+import os
+import tkinter as tk
+
+N_COLUNAS = 800  # número fixo de blocos do waveform (barras escalam com a largura)
+
+
+class WaveformArea(tk.Canvas):
+    def __init__(self, master, on_seek=None,
+                 bg="#181a20", cor_barra="#3d4351", cor_tocado="#3B8ED0",
+                 cor_linha="#f5a623", cor_texto="#8a8f9c", **kw):
+        super().__init__(master, bg=bg, highlightthickness=0, **kw)
+        self.on_seek = on_seek
+        self.cor_tocado = cor_tocado
+        self._mins = None
+        self._maxs = None
+        self._dur = 0.0
+        self._barras: list[int] = []      # ids dos itens no canvas
+        self._idx_colorido = 0             # até qual coluna já está "tocada"
+        self._linha_pos = None
+        self.bind("<Button-1>", self._ao_clique)
+        self.bind("<B1-Motion>", self._ao_arrastar)
+        self._placeholder()
+
+    # ---------------- API pública ----------------
+    def limpar(self):
+        self._mins = self._maxs = None
+        self._dur = 0.0
+        self._idx_colorido = 0
+        self._placeholder()
+
+    def carregar(self, caminho: str):
+        """Calcula os picos do arquivo e redesenha. Chamado ao iniciar um áudio."""
+        from audio_utils import calcular_picos
+        try:
+            mins, maxs, dur = calcular_picos(caminho, N_COLUNAS)
+        except Exception:
+            self.limpar()
+            return
+        self._mins = mins
+        self._maxs = maxs
+        self._dur = dur
+        self._idx_colorido = 0
+        self.bind("<Configure>", self._on_resize_carregado)
+        self._redesenhar()
+
+    def _on_resize_carregado(self, _event=None):
+        if self._mins is not None:
+            self._redesenhar()
+
+    def atualizar_posicao(self, pos_seg: float):
+        """Colore as barras até a posição atual e move a linha (atualização barata)."""
+        if self._mins is None or self.winfo_width() < 10:
+            return
+        frac = (pos_seg / self._dur) if self._dur > 0 else 0.0
+        frac = max(0.0, min(1.0, frac))
+        idx = int(frac * len(self._mins))
+        if idx != self._idx_colorido:
+            inicio, fim = sorted((self._idx_colorido, idx))
+            cor = self.cor_tocado if idx > self._idx_colorido else "#3d4351"
+            for item in self._barras[inicio:fim]:
+                self.itemconfigure(item, fill=cor)
+            self._idx_colorido = idx
+        if self._linha_pos is not None:
+            x = frac * self.winfo_width()
+            h = self.winfo_height()
+            self.coords(self._linha_pos, x, 2, x, h - 2)
+
+    # ---------------- interno ----------------
+    def _placeholder(self):
+        self.delete("all")
+        self._barras = []
+        self._linha_pos = None
+        self.bind("<Configure>", self._on_resize_ph)
+        self._draw_placeholder_text()
+
+    def _on_resize_ph(self, _event=None):
+        self.delete("placeholder")
+        self._draw_placeholder_text()
+
+    def _draw_placeholder_text(self):
+        w = max(self.winfo_width(), 200)
+        h = max(self.winfo_height(), 40)
+        self.create_text(w // 2, h // 2, text="— sem áudio carregado —",
+                         fill="#5a5f6c", tags="placeholder")
+
+    def _ao_clique(self, event):
+        self._fazer_seek(event.x)
+
+    def _ao_arrastar(self, event):
+        self._fazer_seek(event.x)
+
+    def _fazer_seek(self, x: float):
+        if self.on_seek is None or self._dur <= 0:
+            return
+        frac = max(0.0, min(1.0, x / max(1, self.winfo_width())))
+        self.on_seek(frac * self._dur)
+
+    def _redesenhar(self):
+        self.delete("all")
+        self._barras = []
+        w = max(self.winfo_width(), 10)
+        h = max(self.winfo_height(), 10)
+        n = len(self._mins)
+        bw = w / n
+        meio = h / 2.0
+        escala = (h / 2.0 - 4)
+        for i in range(n):
+            lo = self._mins[i]
+            hi = self._maxs[i]
+            if hi - lo < 0.004:  # garante uma Barra mínima visível
+                lo -= 0.002
+                hi += 0.002
+            y1 = meio - hi * escala
+            y2 = meio - lo * escala
+            x = i * bw
+            item = self.create_rectangle(x, y1, x + max(1.0, bw - 0.5), y2,
+                                         fill="#3d4351", outline="")
+            self._barras.append(item)
+        self._linha_pos = self.create_line(0, 2, 0, h - 2,
+                                           fill="#f5a623", width=2)
+        self._idx_colorido = 0

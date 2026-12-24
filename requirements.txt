@@ -1,0 +1,7 @@
+customtkinter
+pygame
+demucs
+torch
+torchaudio
+numpy
+pillow

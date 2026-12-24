@@ -1,0 +1,149 @@
+PLANEJAMENTO — App Separador de Stems (Windows)
+====================================================
+Última atualização: 2026-12-24 (sessão 5 — em andamento)
+
+🔄 SESSÃO 5 — EMPACOTAR PESOS DOS MODELOS DENTRO DO .EXE
+----------------------------------------------------------
+[>] Investigação CONCLUÍDA: como o Demucs baixa pesos
+    - demucs/repo.py: RemoteRepo.get_model() chama
+      torch.hub.load_state_dict_from_url(url, check_hash=True)
+    - torch.hub faz cache em $TORCH_HOME/hub/checkpoints/<basename da URL>
+    - Se o arquivo .th já existir lá, NÃO há download nem criação de cache
+    - Mapeamento (basename = nome no files.txt):
+        htdemucs      -> 955717e8-8726e21a.th  (84 MB)
+        htdemucs_6s   -> 5c90dfd2-34c22ccb.th  (55 MB)
+        mdx            -> 4 arquivos ~170 MB cada (~690 MB)
+        mdx_extra      -> 4 arquivos ~167 MB cada (~670 MB)
+    - .th contém só pesos fp16 (não dá para encolher sem perder qualidade)
+[>] DECISÃO: embutir htdemucs + htdemucs_6s (139 MB no exe).
+    MDX/MDX-Extra deixados de fora (adicionariam ~1,3 GB ao exe);
+    se selecionados em PC sem internet, o app mostrará erro amigável.
+[OK] PASSO A: pasta pesos/hub/checkpoints/ criada com 955717e8-8726e21a.th
+     (htdemucs, 84 MB) e 5c90dfd2-34c22ccb.th (htdemucs_6s, 55 MB)
+[OK] PASSO B: app.py ganhou configurar_pesos_embutidos(): define
+     TORCH_HOME=<base>/pesos e HF_HUB_OFFLINE=1 quando a pasta pesos existe
+     (funciona congelado via _MEIPASS e também no modo dev)
+[OK] PASSO C: build_exe.bat agora embute --add-data "pesos;pesos"
+[OK] PASSO D: teste do mecanismo com .venv_cpu:
+     - htdemucs: 4 stems gerados, "BAIXOU ALGO? False" (zero download)
+     - htdemucs_6s: 6 stems gerados, zero download
+     - cache do perfil ficou inalterado (6 arquivos originais)
+[OK] PASSO E: exe rebuildado: dist\StemSeparator.exe = 328 MB
+     (era 191 MB; +139 MB dos pesos htdemucs/6s embutidos)
+     - Testado: exe abre e roda (2 processos bootloader+app OK)
+[!] Limitação documentada: modelos MDX e MDX Extra NÃO estão embutidos
+     (~1,3 GB extras). Em PC sem internet, selecioná-los dará erro de rede;
+     htdemucs (padrão) e htdemucs_6s funcionam 100% offline.
+
+🔧 SESSÃO 5b — CORREÇÕES PEDIDAS PELO USUÁRIO (2026-12-24)
+----------------------------------------------------------
+[OK] Erro "No module named 'numpy.core.multiarray'" no exe:
+     - Causa: PyInstaller não empacotava o shim numpy.core.multiarray
+       (numpy 2.x), que o torch.load precisa ao deserializar os .th
+     - Correção: build_exe.bat ganhou
+       --hidden-import numpy.core.multiarray --hidden-import numpy._core
+       --collect-submodules numpy
+     - Testado no exe final (modo --teste-headless novo no app.py):
+       htdemucs -> 4 stems OK; htdemucs_6s -> 6 stems OK (CPU)
+[OK] MDX e MDX Extra removidos do combobox "Modelo de IA" em app.py
+     (ficaram só HTDemucs e HTDemucs 6S, os dois com pesos embutidos)
+
+✅ O QUE FOI FEITO (sessão 1)
+-----------------------------
+[OK] App GUI em português (CustomTkinter, tema escuro)
+[OK] Separação de stems com Demucs (CUDA na RTX 5070) — ~2-8s por música de teste
+[OK] Teste E2E validado (teste_e2e.py) — 4 stems gerados corretamente
+[OK] Correção de nomes de arquivo (--filename "{stem}.{ext}")
+[OK] Player simples por stem; volume global; escolha de arquivo/pasta; log em tempo real
+[OK] Scripts instalar.bat e executar.bat (.venv Python 3.13 + PyTorch CUDA 12.8, criado com uv)
+[OK] README.md em português
+
+✅ O QUE FOI FEITO (sessão 2 — pedidos do usuário)
+---------------------------------------------------
+[OK] PASSO 1: divisão em módulos menores (evitou travar a geração de arquivo gigante)
+     -> audio_utils.py, player.py, waveform_canvas.py, atalho.py + app.py (UI)
+[OK] PASSO 2: audio_utils.py — ler WAV (numpy), picos min/max por bloco p/ waveform,
+     gerar_mix (soma stems, clip, WAV 16-bit), classificar_stem (voz/bateria/baixo/outros).
+     TESTADO com stems reais.
+[OK] PASSO 3: player.py — Player com seek via music.play(start=segundos) (semântica
+     confirmada empiricamente: start em segundos), pause/retomar com relógio próprio
+     (time.monotonic), posição/duração. TESTADO: tocar/pausar(congela)/retomar/seek/parar.
+[OK] PASSO 4: app.py reescrito — UI com painel de opções, lista de stems com checkbox
+     "no mix" e categoria, barra de player inferior (▶/⏸/⏹, tempo atual/total,
+     waveform clicável, volume).
+[OK] PASSO 5: compatibilidade CPU/AMD — seletor "Dispositivo: Automático / Somente
+     CPU / GPU NVIDIA"; "-d cpu" ao Demucs quando pedido; detecção de hardware em
+     thread no startup com aviso claro; GPUs AMD no Windows caem em CPU (PyTorch sem
+     ROCm no Windows) — documentado no README. TESTADO: separação em CPU (-d cpu,
+     modelo mdx) funcionou (~14,5s num clip de 33s, ~2x tempo real).
+[OK] PASSO 6: atalho na Área de Trabalho — atalho.py (PowerShell WScript.Shell,
+     [Environment]::GetFolderPath('Desktop') p/ suportar OneDrive), ícone icone.ico
+     gerado com Pillow (forminha de onda), botões: no app ("📌 Criar atalho…") e
+     automático no instalar.bat. TESTADO: atalho criado no Desktop do usuário.
+[OK] PASSO 7: presets de mix — "🎤 Remover apenas vocal", "🥁 Remover apenas bateria",
+     "🎸 Remover apenas baixo", "🎛️ Mix personalizado (checkboxes)", "🔊 Mix completo".
+     Geram WAV na pasta de saída e tocam automaticamente.
+[OK] PASSO 8: player completo + waveform estilo Audacity — canvas com barras min/max,
+     trecho tocado em azul, linha laranja de posição, clique/arraste para seek,
+     atualização a cada 100ms via after(), redesenho em resize.
+[OK] PASSO 9: testes — py_compile em tudo OK; smoke_app.py (abre/fecha GUI) OK;
+     teste_e2e.py (separação GPU) OK; player OK; atalho OK; Pillow instalado no venv
+     via uv; requirements.txt atualizado (+pillow); instalar.bat tolerante a pip/uv.
+[OK] PASSO 10: README.md reescrito com novas funcionalidades e estrutura do código.
+
+🔬 VERIFICAÇÕES TÉCNICAS (sessão 2)
+------------------------------------
+[OK] pygame 2.6.1: music.play(start=X) aceita SEGUNDOS e faz seek (arquivo 10s:
+     start=8 -> ~2s; start=5 -> ~5s; start=0 -> ~10s)
+[OK] get_pos() é relativo ao início da reprodução — posição do app usa relógio próprio
+     (mais confiável com pause)
+[OK] venv do projeto foi criado com uv 0.14 (sem pip) — instalar.bat agora usa
+     pip se existir, senão uv
+
+✅ ALTERAÇÕES PEDIDAS PELO USUÁRIO (sessão 3)
+-----------------------------------------------
+[OK] Removido o botão "Criar atalho na Área de Trabalho" do app
+     (atalho continua sendo criado pelo instalar.bat; também dá para rodar
+      manualmente: .venv\Scripts\python.exe atalho.py)
+[OK] BACKING VOCAL: NÃO é possível com os modelos Demucs (htdemucs/6s/mdx)
+     — eles separam só por categoria (vocals, drums, bass, other...). Isolar
+     backing vocal do lead exigiria modelos de terceiros (UVR/BS-RoFormer),
+     fora do escopo do pip do Demucs. Documentado no README.
+[OK] Removido o campo de texto grande de log; a barra de progresso agora é
+     alimentada pelo % real das barras tqdm do Demucs (regex (\d+)% nas linhas
+     capturadas via _QueueWriter, que agora normaliza \r para \n).
+     Erros ainda aparecem no rótulo de status.
+[OK] Ícone do app (icone.ico, gerado por nós com Pillow) agora é aplicado à
+     janela/barra de título via iconbitmap (com fallback iconphoto).
+
+✅ ALTERAÇÕES PEDIDAS PELO USUÁRIO (sessão 4)
+-----------------------------------------------
+[OK] Porcentagem numérica no centro da barra de progresso (CTkLabel transparente
+     sobreposto via place; alimentada por _set_progresso com o % real do Demucs)
+[OK] EXECUTÁVEL ÚNICO gerado: dist\StemSeparator.exe (~191 MB)
+     - PyTorch CPU-only (torch 2.16.0+cpu) em venv separado (.venv_cpu)
+     - PyInstaller --onefile --windowed --icon icone.ico
+     - collect-all: customtkinter, pygame, demucs, torchaudio, dora_search,
+       julius, openunmix, einops
+     - app.py ganhou dir_base() para funcionar congelado (_MEIPASS)
+     - build_exe.bat recria o exe em qualquer máquina com uv
+     - Testado: exe abre e fica rodando (2 processos: bootloader + app)
+     - AVISO Ao usuário: 1ª execução em PC novo precisa de internet (baixa
+       pesos do modelo ~80-300MB p/ cache); abertura extrai p/ %TEMP%
+[ ] (pendente de teste pelo usuário) separação real a partir do .exe
+
+📋 COMO USAR / TESTAR
+----------------------
+- Abrir o app: executar.bat (ou o atalho "Stem Separator" já criado no Desktop)
+- Teste rápido: separar um MP3 qualquer; usar presets; clicar na waveform p/ seek
+- Teste E2E automático: .venv\Scripts\python.exe teste_e2e.py
+- Smoke test GUI: .venv\Scripts\python.exe smoke_app.py
+
+📌 OBSERVAÇÕES
+--------------
+- Projeto: C:\Users\Pichau\.lmstudio\apps\bionic\projects\d49037d8-47f4-5808-9028-c707de117f8f\workspace\stem_separator
+- Ambiente: .venv (Python 3.13 via uv, PyTorch 2.11 CUDA 12.8)
+- Idioma de tudo: português (BR)
+- PCs sem GPU / AMD: funcionam em CPU (mais lento); modelo "MDX" é o mais rápido em CPU
+- Possíveis próximos passos (não pedidos ainda): empacotar .exe com PyInstaller,
+  separação em lote, mais presets (só voz, só bateria), tema claro/escuro

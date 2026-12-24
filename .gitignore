@@ -1,0 +1,14 @@
+# Ambientes virtuais (pesados, recriáveis)
+.venv/
+.venv_cpu/
+
+# Artefatos de build
+build/
+dist/
+__pycache__/
+*.pyc
+
+# Pesos dos modelos (139 MB — ver instruções no README para baixá-los)
+pesos/*.th
+pesos/hub/checkpoints/*.th
+stems_teste/saida_*
