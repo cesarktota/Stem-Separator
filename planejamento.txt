@@ -213,3 +213,17 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [OK] Clique em qualquer waveform de qualquer stem faz seek global
 [OK] Testes: py_compile, smoke_app, teste_e2e OK; exe rebuildado 11:48 e
      testado headless (4 stems).
+
+✅ SESSÃO 9 — mix ao vivo (24/12/2026) — pedidas pelo usuário
+----------------------------------------------------------------
+[OK] Linhas laranja dos waveforms alinhadas (fração única no _tick_player
+     via atualizar_frac; antes cada canvas usava sua própria duração)
+[OK] Removidos botões ▶ e 📁 de cada linha de stem
+[OK] Checkbox = audível (padrão: TODOS marcados); desmarcar silencia NA HORA,
+     sem pausar a música (Player.reescrito: multi-Sound pygame, canais por stem)
+[OK] Botões agora: "✅ Selecionar todos" e "⬜ Desmarcar todos"
+[OK] Waveform inferior = soma de todos os stems (picos_do_mix em audio_utils)
+[OK] Seek global mantido (clique em qualquer onda → player.seek relança tudo)
+[OK] Testado: py_compile, smoke, teste_e2e, teste do Player multi-stem
+     (iniciar/mute/religar/seek/pause sem parar) — tudo OK
+[OK] Exe rebuildado 12:41, teste headless OK (4 stems)

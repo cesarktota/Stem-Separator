@@ -83,6 +83,42 @@ def gerar_mix(caminhos: list, destino: str):
     return destino
 
 
+def picos_do_mix(caminhos: list, n_colunas: int = 800):
+    """
+    Picos (min/max por bloco) da SOMA dos stems, sem gravar arquivo.
+    Usado pelo waveform principal do player. Retorna (mins, maxs, duracao).
+    """
+    if not caminhos:
+        return np.zeros(n_colunas, np.float32), np.zeros(n_colunas, np.float32), 0.0
+    sinais = []
+    sr_ref = 44100
+    for c in caminhos:
+        d, sr, dur = ler_wav_mono(c)
+        if len(d):
+            sr_ref = sr or sr_ref
+            sinais.append(d)
+    if not sinais:
+        return np.zeros(n_colunas, np.float32), np.zeros(n_colunas, np.float32), 0.0
+    tam = max(len(s) for s in sinais)
+    soma = np.zeros(tam, dtype=np.float64)
+    for s in sinais:
+        soma[: len(s)] += s
+    pico = float(np.abs(soma).max()) if tam else 1.0
+    if pico > 1.0:
+        soma = soma / pico * 0.98
+    bloco = max(1, tam // n_colunas)
+    n = tam // bloco
+    matriz = soma[: n * bloco].reshape(n, bloco)
+    mins = matriz.min(axis=1).astype(np.float32)
+    maxs = matriz.max(axis=1).astype(np.float32)
+    if len(mins) < n_colunas:
+        pad = n_colunas - len(mins)
+        mins = np.concatenate([mins, np.zeros(pad, np.float32)])
+        maxs = np.concatenate([maxs, np.zeros(pad, np.float32)])
+    dur = tam / float(sr_ref) if sr_ref else 0.0
+    return mins, maxs, dur
+
+
 def classificar_stem(nome: str) -> str:
     """
     Classifica o nome de um stem em uma categoria reconhecida.

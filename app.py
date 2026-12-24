@@ -253,12 +253,12 @@ class App(ctk.CTk):
         presets.grid_columnconfigure((0, 1), weight=1)
         ctk.CTkLabel(
             presets,
-            text="Marque os stems que deseja REMOVER (a onda deles fica reta):",
+            text="Marcado = audível no mix ao vivo (desmarcado silencia na hora):",
             text_color="gray", font=ctk.CTkFont(size=11),
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-        ctk.CTkButton(presets, text="🔊  Mix completo (todos)", command=self._mix_todos).grid(
+        ctk.CTkButton(presets, text="✅  Selecionar todos", command=lambda: self._selecionar_todos(True)).grid(
             row=1, column=0, sticky="ew", padx=(0, 4), pady=4)
-        ctk.CTkButton(presets, text="🗑️  Remover selecionados", command=self._mix_remover_marcados).grid(
+        ctk.CTkButton(presets, text="⬜  Desmarcar todos", command=lambda: self._selecionar_todos(False)).grid(
             row=1, column=1, sticky="ew", padx=(4, 0), pady=4)
 
         # --- Barra inferior: player completo ---
@@ -456,9 +456,13 @@ class App(ctk.CTk):
             return
         for nome, caminho in stems:
             self._adicionar_stem(nome, caminho)
+        if self.player and stems:
+            self.player.set_stems([c for _, c in stems])
+            self.faixa_lbl.set(f"🔊 {len(stems)} stems — prontos")
+            self._montar_wave_principal([c for _, c in stems])
         self.status_var.set(f"✅ Concluído! {len(stems)} stem(s) em: {pasta}")
         self._log(f"Stems gerados: {', '.join(n for n, _ in stems)}")
-        self._log("Dica: marque um stem para removê-lo do mix (a onda fica reta) e use os dois botões de mix.")
+        self._log("Dica: desmarque um stem para silenciá-lo ao vivo (a onda dele fica reta).")
 
     def _separacao_erro(self, msg):
         self.btn_separar.configure(state="normal", text="🚀  Separar Stems")
@@ -468,10 +472,13 @@ class App(ctk.CTk):
         for w in self.frame_stems.winfo_children():
             w.destroy()
         self.stems = []
+        if self.player:
+            self.player.set_stems([])
 
     def _adicionar_stem(self, nome: str, caminho: str):
-        var = ctk.BooleanVar(value=False)  # marcado = REMOVER do mix
+        var = ctk.BooleanVar(value=True)  # padrão: todos selecionados (audíveis)
         cat = audio_utils.classificar_stem(nome)
+        idx = len(self.stems)
         stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None}
         self.stems.append(stem)
 
@@ -480,19 +487,13 @@ class App(ctk.CTk):
         linha.grid_columnconfigure(2, weight=1)
 
         ctk.CTkCheckBox(linha, text="", variable=var, width=18,
-                        command=lambda s=stem: self._alternar_mudo(s)).grid(
+                        command=lambda s=stem, i=idx: self._alternar_stem(s, i)).grid(
             row=0, column=0, padx=(8, 0), pady=8)
         ctk.CTkLabel(linha, text=f"🎵 {nome}\n({cat})", font=ctk.CTkFont(size=12), justify="left").grid(
             row=0, column=1, padx=6, pady=8, sticky="w")
         wave = WaveformArea(linha, bg="#181a20", height=48, on_seek=self._seek)
         wave.grid(row=0, column=2, sticky="nsew", padx=4, pady=6)
         stem["wave"] = wave
-        ctk.CTkButton(linha, text="▶", width=40,
-                      command=lambda c=caminho, n=nome: self._tocar_stem(c, n)).grid(
-            row=0, column=3, padx=4, pady=8)
-        ctk.CTkButton(linha, text="📁", width=40,
-                      command=lambda c=caminho: os.startfile(os.path.dirname(c))).grid(
-            row=0, column=4, padx=(0, 8), pady=8)
         # Calcula os picos em segundo plano para não travar a UI
         threading.Thread(target=self._carregar_wave_bg, args=(caminho, wave), daemon=True).start()
 
@@ -505,25 +506,35 @@ class App(ctk.CTk):
         except Exception:
             pass
 
-    def _alternar_mudo(self, stem: dict):
-        """Mostra/esconde a ondulação do waveform conforme o checkbox (remover)."""
+    def _alternar_stem(self, stem: dict, idx: int):
+        """Marca/desmarca um stem: muda o ÁUDIO AO VIVO e a onda, sem pausar."""
+        audivel = stem["var"].get()
         if stem.get("wave") is not None:
-            stem["wave"].definir_mudo(stem["var"].get())
+            stem["wave"].definir_mudo(not audivel)
+        if self.player:
+            self.player.alternar_stem(idx, audivel)
+        n = sum(1 for s in self.stems if s["var"].get())
+        self.faixa_lbl.set(f"🔊 {n}/{len(self.stems)} stems audíveis")
+
+    def _selecionar_todos(self, marcar: bool):
+        """Botões 'Selecionar todos' / 'Desmarcar todos'."""
+        if not self.stems:
+            return
+        for s in self.stems:
+            s["var"].set(marcar)
+        for i, s in enumerate(self.stems):
+            self._alternar_stem(s, i)
 
     # ---------------- player ----------------
-    def _tocar_stem(self, caminho: str, nome: str):
-        if not self.player:
-            self.status_var.set("⚠️ Sem dispositivo de áudio.")
-            return
-        try:
-            self.player.tocar(caminho)
-            self._track_atual = caminho
-            self.faixa_lbl.set(f"▶ {nome}")
-            self.status_var.set(f"🔊 Tocando: {os.path.basename(caminho)}")
-            self.wave.carregar(caminho)
-            self.btn_play.configure(text="⏸")
-        except Exception as e:
-            self.status_var.set(f"❌ Erro ao tocar: {e}")
+    def _montar_wave_principal(self, caminhos: list):
+        """Waveform inferior = SOMA de todos os stems (calculada em segundo plano)."""
+        def bg():
+            try:
+                mins, maxs, dur = audio_utils.picos_do_mix(caminhos, 800)
+                self.after(0, lambda: self.wave.carregar_dados(mins, maxs, dur))
+            except Exception:
+                pass
+        threading.Thread(target=bg, daemon=True).start()
 
     def _play_pause(self):
         if not self.player:
@@ -533,25 +544,30 @@ class App(ctk.CTk):
         if p.tocando:
             p.pausar()
             self.btn_play.configure(text="▶")
-        elif p.ativo:
+        elif p.pausado:
             p.retomar()
             self.btn_play.configure(text="⏸")
-        elif self.arquivo_entrada.get().strip():
-            self.status_var.set("⏹ Nada carregado — separe um arquivo ou aguarde.")
+        elif p.ativo and p.algum_ativo:
+            ini = 0.0 if p.duracao <= 0 or p.posicao() >= p.duracao - 0.05 else p.posicao()
+            p.iniciar(ini)
+            self.btn_play.configure(text="⏸")
+            self.status_var.set("🔊 Tocando o mix ao vivo dos stems marcados.")
+        else:
+            self.status_var.set("⏹ Separe um arquivo primeiro (ou marque ao menos 1 stem).")
 
     def _parar(self):
         if self.player:
             self.player.parar()
         self.btn_play.configure(text="▶")
         self.tempo_lbl.set("00:00 / 00:00")
-        self.wave.limpar()
+        self.wave.resetar_posicao()
         for s in self.stems:  # reseta a linha de posição em todos os waveforms
             if s.get("wave") is not None:
                 s["wave"].resetar_posicao()
         self.faixa_lbl.set("—")
 
     def _seek(self, seg: float):
-        if self.player and self.player.ativo:
+        if self.player and self.player.sons:
             self.player.seek(seg)
             self.btn_play.configure(text="⏸")
 
@@ -562,45 +578,17 @@ class App(ctk.CTk):
             pos = p.posicao()
             dur = p.duracao
             self.tempo_lbl.set(f"{fmt_tempo(pos)} / {fmt_tempo(dur) if dur > 0 else '--:--'}")
-            self.wave.atualizar_posicao(pos)
-            for s in self.stems:  # cliques em qualquer waveform buscam tudo junto
+            frac = (pos / dur) if dur > 0 else 0.0  # mesma fração em tudo = linhas alinhadas
+            self.wave.atualizar_frac(frac)
+            for s in self.stems:
                 if s.get("wave") is not None:
-                    s["wave"].atualizar_posicao(pos)
-            if dur > 0 and pos >= dur - 0.05 and not p.tocando:
+                    s["wave"].atualizar_frac(frac)
+            if p.tocando and dur > 0 and pos >= dur - 0.05 and not p.som_ativo():
+                p.congelar_fim()
                 self.btn_play.configure(text="▶")
         self.after(100, self._tick_player)
 
-    # ---------------- mixes / presets ----------------
-    def _mixar_e_tocar(self, caminhos: list, nome_mix: str):
-        if not caminhos:
-            self.status_var.set("⚠️ Nenhum stem para mixar.")
-            return
-        saida = self.pasta_saida.get().strip() or os.path.dirname(caminhos[0])
-        os.makedirs(saida, exist_ok=True)
-        destino = os.path.join(saida, nome_mix)
-        try:
-            t0 = time.time()
-            audio_utils.gerar_mix(caminhos, destino)
-            self._log(f"Mix '{nome_mix}' gerado em {time.time() - t0:.2f}s")
-            self.status_var.set(f"✅ Mix gerado: {destino}")
-            self._tocar_stem(destino, os.path.splitext(nome_mix)[0])
-        except Exception as e:
-            self.status_var.set(f"❌ Erro ao mixar: {e}")
-            self._log("ERRO ao mixar: " + str(e))
 
-    def _mix_remover_marcados(self):
-        """Mix de todos os stems NÃO marcados (marcados = removidos)."""
-        incluidos = [s["caminho"] for s in self.stems if not s["var"].get()]
-        removidos = [s["nome"] for s in self.stems if s["var"].get()]
-        if not incluidos:
-            self.status_var.set("⚠️ Todos os stems estão marcados para remover — nada para mixar.")
-            return
-        nome = "MIX_sem_" + "_".join(removidos[:2]) + ".wav" if len(removidos) <= 2 else "MIX_personalizado.wav"
-        self._mixar_e_tocar(incluidos, nome)
-
-    def _mix_todos(self):
-        incluidos = [s["caminho"] for s in self.stems]
-        self._mixar_e_tocar(incluidos, "MIX_completo.wav")
 
 
 class _QueueWriter:

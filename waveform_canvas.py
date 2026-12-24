@@ -76,9 +76,14 @@ class WaveformArea(tk.Canvas):
 
     def atualizar_posicao(self, pos_seg: float):
         """Colore as barras até a posição atual e move a linha (atualização barata)."""
+        frac = (pos_seg / self._dur) if self._dur > 0 else 0.0
+        self.atualizar_frac(frac)
+
+    def atualizar_frac(self, frac: float):
+        """Mesma coisa, mas com fração 0..1 já calculada — garante que TODOS os
+        waveforms da tela usem exatamente a mesma posição (linhas alinhadas)."""
         if self._mins is None or self.winfo_width() < 10:
             return
-        frac = (pos_seg / self._dur) if self._dur > 0 else 0.0
         frac = max(0.0, min(1.0, frac))
         idx = int(frac * len(self._mins))
         if idx != self._idx_colorido:

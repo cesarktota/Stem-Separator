@@ -22,8 +22,10 @@ o melhor separador open-source disponível.
 - **Waveform estilo Audacity em cada stem**: barras min/max por bloco, trecho já
   tocado em azul, linha de posição laranja; clicar em qualquer forma de onda
   (de qualquer stem) navega a reprodução inteira para aquele ponto
-- **Dois botões de mix cobrem tudo**: 🔊 Mix completo (todos) e 🗑️ Remover
-  selecionados — marque os stems que quer remover (o waveform deles fica reto)
+- **Mix ao vivo**: marque/desmarque stems com os checkboxes e o som acompanha
+  na hora, sem pausar (✅ Selecionar todos / ⬜ Desmarcar todos)
+- **Player multi-stem**: os stems marcados tocam juntos em tempo real; o waveform
+  inferior mostra a soma de todos
 - **Volume em %** ao lado do controle de volume
 - **Barra de progresso com % numérico** durante a separação (alimentada pelo
   progresso real do modelo)
