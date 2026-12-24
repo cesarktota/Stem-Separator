@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-Player de áudio multi-stem (pygame) com seleção em tempo real.
+Player de áudio multi-stem ao vivo (pygame).
 
-Toca vários arquivos WAV simultaneamente (um por stem). Marcar/desmarcar
-um stem não pausa a música: o canal correspondente é ligado/desligado ao
-vivo. A posição é calculada com um relógio próprio (time.monotonic).
+Arquitetura: cada stem fica carregado como array numpy int16 em RAM.
+Para tocar a partir de uma posição X, recortamos o array a partir de X e
+criamos um pygame.mixer.Sound novo. Isso dá seek REAL e religar stems em
+qualquer posição sem dessincronizar — coisa que pygame 2.6.1 NÃO faz com
+Sound.play(start=...) (o parâmetro start não existe em Sound, só em music).
+
+A posição de reprodução é um relógio próprio (time.monotonic), como antes.
 """
-import os
 import time
 
+import numpy as np
 import pygame
 
 MAX_STEMS = 6  # htdemucs_6s gera 6 stems; pygame padrão tem 8 canais
@@ -18,17 +22,19 @@ class Player:
     """Toca um conjunto de stems simultaneamente, com mute por stem ao vivo."""
 
     def __init__(self):
-        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=2048)
+        pygame.mixer.init(frequency=44100, size=-16, channels=1, buffer=2048)
         try:
             pygame.mixer.set_num_channels(MAX_STEMS + 2)
         except Exception:
             pass
-        self.sons: list = []            # pygame.mixer.Sound por stem
-        self.mudos: list[bool] = []    # True = stem desmarcado (silencioso)
+        self._amostras: list = []      # np.ndarray int16 por stem
+        self._sons: list = []          # pygame.mixer.Sound em reprodução (ou None)
+        self.mudos: list[bool] = []   # True = stem desmarcado (silencioso)
+        self.sr: int = 44100
         self.duracao: float = 0.0
         self.volume: float = 0.8
-        self._seek_base: float = 0.0   # posição (s) onde a reprodução começou
-        self._t0: float | None = None  # monotonic do início da reprodução
+        self._seek_base: float = 0.0
+        self._t0: float | None = None
         self._pausado: bool = False
 
     # ---------------- estado ----------------
@@ -42,16 +48,19 @@ class Player:
 
     @property
     def ativo(self) -> bool:
-        """Há stems carregados (tocando, pausado ou parado no meio)."""
-        return len(self.sons) > 0
+        return len(self._amostras) > 0
 
     @property
     def algum_ativo(self) -> bool:
-        """Há ao menos um stem não marcado (audível)."""
         return any(not m for m in self.mudos)
 
+    @property
+    def sons(self):
+        """Compatibilidade: lista não vazia indica player carregado."""
+        return self._amostras
+
     def posicao(self) -> float:
-        """Posição atual em segundos (clampada à duração, se conhecida)."""
+        """Posição atual em segundos."""
         if self._t0 is None:
             if self._pausado:
                 return self._seek_base
@@ -67,36 +76,59 @@ class Player:
     def set_stems(self, caminhos: list):
         """Carrega os stems (WAV) para reprodução ao vivo. Substitui os anteriores."""
         self.parar()
-        self.sons = []
+        self._amostras = []
+        self._sons = []
         self.mudos = []
         self.duracao = 0.0
+        sr_ref = 44100
         for c in caminhos:
             try:
-                s = pygame.mixer.Sound(c)
-                s.set_volume(self.volume)
-                self.sons.append(s)
-                self.mudos.append(False)  # padrão: todos marcados (audíveis)
-                d = self._duracao_arquivo(c)
-                if d > self.duracao:
-                    self.duracao = d
+                import audio_utils
+                dados, sr, _dur = audio_utils.ler_wav_mono(c)
+                if len(dados) == 0:
+                    continue
+                sr_ref = sr or sr_ref
+                pcm = (np.clip(dados, -1.0, 1.0) * 32767.0).astype(np.int16)
+                self._amostras.append(pcm)
+                self._sons.append(None)
+                self.mudos.append(False)  # padrão: todos audíveis
+                if len(pcm) / float(sr_ref) > self.duracao:
+                    self.duracao = len(pcm) / float(sr_ref)
             except Exception:
-                pass  # stem que falhar é ignorado
+                continue
+        self.sr = sr_ref
+        # Se o mixer foi iniciado com outra frequência, realinha
+        try:
+            if pygame.mixer.get_init() and pygame.mixer.get_init()[0] != sr_ref:
+                pygame.mixer.quit()
+                pygame.mixer.init(frequency=sr_ref, size=-16, channels=1, buffer=2048)
+                pygame.mixer.set_num_channels(MAX_STEMS + 2)
+        except Exception:
+            pass
 
     # ---------------- controle ----------------
     def iniciar(self, start: float = 0.0):
         """Toca todos os stems marcados simultaneamente, a partir de `start`."""
         self._parar_sons()
-        if not self.sons:
+        if not self._amostras:
             return
         start = max(0.0, float(start))
         if self.duracao > 0:
             start = min(start, max(0.0, self.duracao - 0.05))
-        for i, s in enumerate(self.sons):
-            if not self.mudos[i]:
-                try:
-                    s.play(loops=0, start=start)
-                except TypeError:
-                    s.play()  # pygame antigo sem start
+        i0 = int(start * self.sr)
+        for i, pcm in enumerate(self._amostras):
+            if self.mudos[i]:
+                continue
+            recorte = pcm[i0:]
+            if len(recorte) == 0:
+                continue
+            try:
+                snd = pygame.mixer.Sound(buffer=recorte.tobytes())
+                snd.set_volume(self.volume)
+                snd.play(loops=0)
+                self._sons[i] = snd
+            except Exception:
+                self._sons[i] = None
         self._seek_base = start
         self._t0 = time.monotonic()
         self._pausado = False
@@ -132,10 +164,11 @@ class Player:
             pygame.mixer.stop()
         except Exception:
             pass
+        self._sons = [None] * len(self._amostras)
 
     def seek(self, segundos: float):
-        """Relança a reprodução a partir de `segundos` (seek real)."""
-        if not self.sons:
+        """Relança a reprodução a partir de `segundos` (seek REAL)."""
+        if not self._amostras:
             return
         self.iniciar(float(segundos))
 
@@ -153,45 +186,41 @@ class Player:
         self._pausado = False
 
     def alternar_stem(self, indice: int, audivel: bool):
-        """Liga/desliga um stem AO VIVO, sem pausar a música."""
-        if indice < 0 or indice >= len(self.sons):
+        """Liga/desliga um stem AO VIVO a partir da posição atual (sem dessincronizar)."""
+        if indice < 0 or indice >= len(self._amostras):
             return
         novo_mudo = not audivel
         if self.mudos[indice] == novo_mudo:
-            return  # estado não mudou: evita religar canal duplicado
+            return  # estado não mudou: evita canal duplicado
         self.mudos[indice] = novo_mudo
         if self._t0 is None and not self._pausado:
-            return  # parado: nada a fazer (o estado fica registrado em mudos)
+            return  # parado: o estado fica registrado em mudos
         if audivel:
-            # religa o stem a partir da posição atual (corte suave)
+            # religa o stem a partir da posição atual, sincronizado com os demais
             try:
-                self.sons[indice].play(loops=0, start=self.posicao())
-            except TypeError:
-                self.sons[indice].play()
+                pos = self.posicao()
+                i0 = int(pos * self.sr)
+                pcm = self._amostras[indice]
+                if i0 < len(pcm):
+                    snd = pygame.mixer.Sound(buffer=pcm[i0:].tobytes())
+                    snd.set_volume(self.volume)
+                    snd.play(loops=0)
+                    self._sons[indice] = snd
+            except Exception:
+                pass
         else:
             try:
-                self.sons[indice].stop()
+                if self._sons[indice] is not None:
+                    self._sons[indice].stop()
+                    self._sons[indice] = None
             except Exception:
                 pass
 
     def set_volume(self, v: float):
         self.volume = max(0.0, min(1.0, v))
-        for s in self.sons:
-            try:
-                s.set_volume(self.volume)
-            except Exception:
-                pass
-
-    # ---------------- interno ----------------
-    @staticmethod
-    def _duracao_arquivo(caminho: str) -> float:
-        """Duração em segundos; 0.0 se não conseguir calcular (ex.: mp3)."""
-        try:
-            import wave
-            with wave.open(caminho, "rb") as wf:
-                sr = wf.getframerate()
-                if sr <= 0:
-                    return 0.0
-                return wf.getnframes() / float(sr)
-        except Exception:
-            return 0.0
+        for snd in self._sons:
+            if snd is not None:
+                try:
+                    snd.set_volume(self.volume)
+                except Exception:
+                    pass

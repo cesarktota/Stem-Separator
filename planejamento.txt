@@ -227,3 +227,15 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [OK] Testado: py_compile, smoke, teste_e2e, teste do Player multi-stem
      (iniciar/mute/religar/seek/pause sem parar) — tudo OK
 [OK] Exe rebuildado 12:41, teste headless OK (4 stems)
+
+🐛 SESSÃO 10 — FIX dessincronização/seek (24/12/2026)
+--------------------------------------------------------
+[DIAGNÓSTICO] pygame 2.6.1: Sound.play(start=...) NÃO EXISTE (TypeError:
+  unexpected keyword 'start' — só pygame.mixer.music tem start). O código
+  antigo caía no fallback s.play() => tudo tocava do 0:00 e religar stem
+  dessincronizava. Seek também nunca funcionou de verdade.
+[FIX] player.py reescrito: stems ficam como arrays numpy int16 em RAM;
+  iniciar()/seek()/alternar_stem() recortam o array a partir da posição
+  e criam Sound(buffer=...) novo => seek REAL e religar no meio sincronizado.
+[TESTADO] pos-seek 3.0->3.05; religar no meio mantém posição; mute total OK.
+[OK] Exe rebuildado 13:05, headless OK (4 stems)
