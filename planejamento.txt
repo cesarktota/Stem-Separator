@@ -250,4 +250,7 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [FIX] player.py: novo método _para_formato_mixer() — converte o array mono
   para o formato REAL do mixer (duplica canal p/ estéreo; interpola taxa se
   diferente). Usado em iniciar() e alternar_stem(). Após fix: length 4.0 OK.
-[PENDENTE] Rebuild do exe + teste pelo usuário.
+[OK] Exe rebuildado 14:13, headless OK (4 stems, sem download).
+[OK] PUSH realizado: commit 191635c (main -> GitHub).
+[OK] USUÁRIO CONFIRMOU: música em velocidade normal, seek e religar de
+     stems funcionando. Bug encerrado.
