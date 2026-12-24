@@ -102,3 +102,15 @@ o melhor separador open-source disponível.
 - [customtkinter](https://github.com/TomSchimansky/CustomTkinter) — interface moderna (MIT)
 - [pygame](https://github.com/pygame/pygame) — reprodução de áudio (LGPL)
 - [PyTorch](https://pytorch.org) — motor de IA (BSD)
+## ⚠️ Aviso sobre direitos autorais
+
+Este software separa os instrumentos de arquivos de áudio que **você fornecer**.
+A licença MIT cobre o código; ela não outorga direitos sobre as músicas processadas.
+Separar e redistribuir faixas protegidas por direitos autorais pode ser ilegal na sua
+jurisdição — use apenas conteúdo que você tem o direito de usar (suas próprias gravações,
+conteúdo com licença livre, ou uso pessoal onde a lei permitir).
+
+## 📄 Licença
+
+[Código sob MIT License](LICENSE) © 2026 Cesar Squaglio. Os modelos de IA do Demucs
+são distribuídos pela Meta sob a licença MIT do projeto Demucs.
