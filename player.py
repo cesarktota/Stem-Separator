@@ -30,9 +30,10 @@ class Player:
         self._amostras: list = []      # np.ndarray int16 por stem
         self._sons: list = []          # pygame.mixer.Sound em reprodução (ou None)
         self.mudos: list[bool] = []   # True = stem desmarcado (silencioso)
+        self._vols_stem: list[float] = []  # volume individual por stem (0..1)
         self.sr: int = 44100
         self.duracao: float = 0.0
-        self.volume: float = 0.8
+        self.volume: float = 0.8       # volume mestre
         self._seek_base: float = 0.0
         self._t0: float | None = None
         self._pausado: bool = False
@@ -84,6 +85,7 @@ class Player:
         self._amostras = []
         self._sons = []
         self.mudos = []
+        self._vols_stem = []
         self.duracao = 0.0
         sr_ref = 44100
         for c in caminhos:
@@ -97,6 +99,7 @@ class Player:
                 self._amostras.append(pcm)
                 self._sons.append(None)
                 self.mudos.append(False)  # padrão: todos audíveis
+                self._vols_stem.append(1.0)  # volume individual padrão: 100%
                 if len(pcm) / float(sr_ref) > self.duracao:
                     self.duracao = len(pcm) / float(sr_ref)
             except Exception:
@@ -154,7 +157,7 @@ class Player:
                 continue
             try:
                 snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(recorte))
-                snd.set_volume(self.volume)
+                snd.set_volume(self._vol_efetivo(i))
                 snd.play(loops=0)
                 self._sons[i] = snd
             except Exception:
@@ -233,7 +236,7 @@ class Player:
                 pcm = self._amostras[indice]
                 if i0 < len(pcm):
                     snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(pcm[i0:]))
-                    snd.set_volume(self.volume)
+                    snd.set_volume(self._vol_efetivo(i))
                     snd.play(loops=0)
                     self._sons[indice] = snd
             except Exception:
@@ -246,11 +249,30 @@ class Player:
             except Exception:
                 pass
 
+    def _vol_efetivo(self, i: int) -> float:
+        """Volume aplicado ao canal i = mestre * individual (0..1)."""
+        if i < 0 or i >= len(self._vols_stem):
+            return self.volume
+        return max(0.0, min(1.0, self.volume * self._vols_stem[i]))
+
     def set_volume(self, v: float):
+        """Volume MESTRE: escala todos os canais proporcionalmente."""
         self.volume = max(0.0, min(1.0, v))
-        for snd in self._sons:
+        for i, snd in enumerate(self._sons):
             if snd is not None:
                 try:
-                    snd.set_volume(self.volume)
+                    snd.set_volume(self._vol_efetivo(i))
                 except Exception:
                     pass
+
+    def set_volume_stem(self, i: int, v: float):
+        """Volume INDIVIDUAL de um stem (0..1), aplicado ao vivo."""
+        if i < 0 or i >= len(self._vols_stem):
+            return
+        self._vols_stem[i] = max(0.0, min(1.0, v))
+        snd = self._sons[i] if i < len(self._sons) else None
+        if snd is not None:
+            try:
+                snd.set_volume(self._vol_efetivo(i))
+            except Exception:
+                pass

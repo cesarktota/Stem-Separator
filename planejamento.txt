@@ -298,3 +298,50 @@ PLANEJAMENTO — App Separador de Stems (Windows)
   _aplicar_frac(). Teste: 4 canvases com redraws forçados => linhas 100%
   alinhadas (todas em 576.0).
 [OK] Exe rebuildado 18:26; smoke OK.
+
+🚧 SESSÃO 15 — redesign UI + volume por stem + sync real + exe menor (em andamento)
+------------------------------------------------------------------------------------
+Pedidos do usuário: volume por stem; corrigir dessincronia REAL das linhas
+laranja; barra de menus superior (Abrir música / Configurações / Ajuda);
+página principal maior dedicada aos stems; separação automática ao abrir a
+música (sem botão Separar); tema claro/escuro; barra mais fluida com glow;
+exe MENOR (prioridade máxima), mantendo executável único.
+
+[OK] P1 — Volume por stem: player.py ganhou _vols_stem (lista por canal),
+     set_volume_stem(i,v), _vol_efetivo(i)=mestre*individual; set_volume
+     (mestre, barra inferior) escala tudo proporcionalmente. UI: slider de
+     volume em cada linha de stem (aplica AO VIVO, sem pausar).
+     Testado: mute/religar canal individual OK.
+[OK] P2 — Sync real das linhas laranja: causa raiz confirmada = cada linha
+     de stem é um grid INDEPENDENTE, e a coluna do rótulo tinha largura
+     natural diferente por texto ("bass" vs "bateria") => canvases com
+     larguras diferentes => linha em frac*w caía em x diferentes. FIX:
+     coluna do rótulo com largura FIXA (minsize=120 + label width=110) =>
+     todos os canvases com a mesma largura => linhas 100% alinhadas.
+[OK] P3 — UI redesign: barra de menus superior (📂 Abrir música, ⚙️
+     Configurações, ❓ Ajuda) + BPM no menu; painel esquerdo antigo
+     removido; área principal ocupada pelos stems (maior parte da janela);
+     "Selecionar todos"/"Desmarcar todos" no topo da área de stems;
+     barra de progresso fina no topo com % no centro; separação AUTOMÁTICA
+     ao escolher arquivo (botão Separar removido). Configurações = janela
+     com pasta de saída (+"Usar padrão"), tema, modelo de IA, dispositivo.
+     Ajuda = janela explicando o fluxo completo.
+[OK] P4 — Tema claro/escuro: _trocar_tema() faz ctk.set_appearance_mode
+     + define_paleta() no waveform_canvas (paleta global por tema, cores
+     dos canvases seguem o tema, inclusive fundo e placeholder).
+[OK] P5 — Fluidez: tick do player 100ms -> 50ms (~20fps); glow na linha
+     de posição (halo largo atrás da linha nítida).
+[OK] Testes: py_compile OK, smoke_app SMOKE_OK, teste volume por stem OK.
+[OK] P6 — Exe menor: após testes empíricos, exclusões seguras aplicadas no
+     build_exe.bat: sympy, networkx, huggingface_hub, hf_xet, pydoc,
+     tkinter.test, lib2to3, matplotlib, scipy, pandas, IPython, numpy.tests,
+     pygame.examples, torch._inductor, torch._dynamo.
+     IMPORTANTE: NÃO dá para excluir torch.distributed / torch.testing /
+     torchgen / torch._functorch / torch.fx / unittest — o __init__ do
+     torch 2.x importa essa cadeia inteira no boot (testado: quebra o exe).
+     RESULTADO: exe 331 MB -> 302 MB (-29 MB, -8,8%).
+     Testado no exe final: htdemucs -> 4 stems OK; htdemucs_6s -> 6 stems
+     OK; BPM 129 OK; sem download.
+[OK] README.md atualizado (novo fluxo: separação automática, volume por
+     stem, tema, configurações; tamanho do exe ~300 MB).
+[>] Commit + push

@@ -23,13 +23,16 @@ o melhor separador open-source disponível.
   (de qualquer stem) navega a reprodução inteira para aquele ponto
 - **Mix ao vivo**: marque/desmarque stems com os checkboxes e o som acompanha
   na hora, sem pausar (✅ Selecionar todos / ⬜ Desmarcar todos)
+- **Volume individual por stem**: cada linha de instrumento tem seu próprio
+  slider de volume (aplica ao vivo); o volume da barra inferior é o GERAL
+  (escala tudo proporcionalmente), com % ao lado
 - **Player multi-stem**: os stems marcados tocam juntos em tempo real; o waveform
   inferior mostra a soma de todos
-- **Volume em %** ao lado do controle de volume
+- **Tema claro/escuro** (em ⚙️ Configurações)
 - **Barra de progresso com % numérico** durante a separação (alimentada pelo
   progresso real do modelo)
 - **Executável único** (opcional): `build_exe.bat` gera `dist\StemSeparator.exe`
-  (~330 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
+  (~300 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
   com GPU AMD ou NVIDIA — sem precisar instalar Python
 - **Atalho na Área de Trabalho**: criado automaticamente pelo `instalar.bat`
   (ou manualmente com `python atalho.py`), com ícone próprio gerado em `icone.ico`
@@ -45,12 +48,14 @@ o melhor separador open-source disponível.
    - Cria o atalho "Stem Separator" na Área de Trabalho automaticamente
 2. **Depois:** use o atalho na Área de Trabalho ou `executar.bat`
 3. No app:
-   - Clique em **Procurar…** e escolha seu MP3
-   - Escolha o modelo de IA e o dispositivo (Automático é o padrão)
-   - Clique em **🚀 Separar Stems** e aguarde (na primeira execução o Demucs baixa
-     os pesos do modelo, ~80–300 MB, uma única vez)
+   - Clique em **📂 Abrir música** e escolha seu MP3 — a **separação começa
+     sozinha**, acompanhada pela barra de progresso no topo
+   - Quando terminar, cada instrumento aparece como uma linha com waveform,
+     checkbox (liga/desliga ao vivo) e slider de volume individual
    - Marque/desmarque os stems com os **checkboxes** para montar o mix ao
      vivo; clique em qualquer forma de onda para navegar na reprodução
+   - Ajuste pasta de saída, tema (claro/escuro), modelo de IA e dispositivo
+     em **⚙️ Configurações**; o fluxo completo está em **❓ Ajuda**
 
 ## ⚙️ Requisitos
 

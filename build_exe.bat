@@ -37,7 +37,15 @@ echo Compilando com PyInstaller (pode levar alguns minutos)...
     --collect-all torchaudio --collect-all dora_search --collect-all julius ^
     --collect-all openunmix --collect-all einops --collect-all soundfile ^
     --hidden-import numpy.core.multiarray --hidden-import numpy._core ^
-    --collect-submodules numpy app.py
+    --collect-submodules numpy ^
+    --exclude-module torch._inductor --exclude-module torch._dynamo ^
+    --exclude-module huggingface_hub --exclude-module hf_xet ^
+    --exclude-module sympy --exclude-module networkx ^
+    --exclude-module pydoc --exclude-module tkinter.test --exclude-module lib2to3 ^
+    --exclude-module numpy.tests --exclude-module pygame.examples --exclude-module pygame.pkgconfig ^
+    --exclude-module matplotlib --exclude-module scipy ^
+    --exclude-module pandas --exclude-module IPython ^
+    app.py
 if errorlevel 1 (
     echo [ERRO] Falha na compilacao.
     pause

@@ -3,27 +3,49 @@
 Canvas de waveform estilo Audacity para o Stem Separator.
 
 Desenha a forma de onda do arquivo carregado (barras min/max por bloco),
-com trecho já tocado em cor de destaque, linha de posição e clique/arraste
-para seek. Usa tkinter puro embutido no CustomTkinter.
+com trecho já tocado em cor de destaque, linha de posição com brilho/glow
+e clique/arraste para seek. Usa tkinter puro embutido no CustomTkinter.
+
+Sincronia: TODOS os waveforms da tela recebem a MESMA fração (0..1) do
+tick do player, e a largura da coluna de rótulo de cada linha de stem é
+fixa (no app.py), então os canvases têm sempre a mesma largura — as
+linhas de posição ficam perfeitamente alinhadas entre stems.
+
+Paleta de cores: define_paleta() permite alternar claro/escuro; cada
+canvas relê as cores a cada desenho.
 """
 import os
 import tkinter as tk
 
 N_COLUNAS = 800  # número fixo de blocos do waveform (barras escalam com a largura)
 
+# Paleta ativa (o app ajusta ao trocar de tema com define_paleta())
+_PALETA = {
+    "bg": "#181a20",
+    "barra": "#3d4351",
+    "tocado": "#3B8ED0",
+    "linha": "#f5a623",
+    "glow": "#7a5210",     # halo atrás da linha de posição (simula brilho)
+    "mudo": "#3a3f4b",
+    "placeholder": "#5a5f6c",
+}
+
+
+def define_paleta(**kw):
+    """Atualiza as cores do tema para todos os waveforms (chame e redesenhe)."""
+    _PALETA.update(kw)
+
 
 class WaveformArea(tk.Canvas):
-    def __init__(self, master, on_seek=None,
-                 bg="#181a20", cor_barra="#3d4351", cor_tocado="#3B8ED0",
-                 cor_linha="#f5a623", cor_texto="#8a8f9c", **kw):
-        super().__init__(master, bg=bg, highlightthickness=0, **kw)
+    def __init__(self, master, on_seek=None, bg=None, **kw):
+        super().__init__(master, bg=bg or _PALETA["bg"], highlightthickness=0, **kw)
         self.on_seek = on_seek
-        self.cor_tocado = cor_tocado
         self._mudo = False
         self._mins = None
         self._maxs = None
         self._dur = 0.0
         self._barras: list[int] = []      # ids dos itens no canvas
+        self._glow: list[int] = []        # ids das linhas de halo/glow
         self._idx_colorido = 0             # até qual coluna já está "tocada"
         self._frac_atual = 0.0             # última fração recebida (sobrevive a redraws)
         self._linha_pos = None
@@ -67,24 +89,26 @@ class WaveformArea(tk.Canvas):
         if self._mins is not None:
             self._redesenhar()
 
+    def redesenhar_se_tem_dados(self):
+        """Usado na troca de tema: atualiza o fundo e redesenha."""
+        try:
+            self.configure(bg=_PALETA["bg"])
+        except Exception:
+            pass
+        if self._mins is not None:
+            self._redesenhar()
+
     def resetar_posicao(self):
         """Volta a cor das barras para o estado inicial (playback parado)."""
-        self.atualizar_posicao(0.0)
+        self.atualizar_frac(0.0)
 
     def _on_resize_carregado(self, _event=None):
         if self._mins is not None:
             self._redesenhar()
 
-    def atualizar_posicao(self, pos_seg: float):
-        """Colore as barras até a posição atual e move a linha (atualização barata)."""
-        frac = (pos_seg / self._dur) if self._dur > 0 else 0.0
-        self.atualizar_frac(frac)
-
     def atualizar_frac(self, frac: float):
-        """Mesma coisa, mas com fração 0..1 já calculada — garante que TODOS os
-        waveforms da tela usem exatamente a mesma posição (linhas alinhadas).
-        A fração é SEMPRE memorizada (_frac_atual) e restaurada após qualquer
-        redraw, para que nenhum canvas "atrase" os outros."""
+        """Fração 0..1 única para TODOS os waveforms (linhas alinhadas).
+        A fração é SEMPRE memorizada (_frac_atual) e restaurada após redraw."""
         frac = max(0.0, min(1.0, frac))
         self._frac_atual = frac
         if self._mins is None or self.winfo_width() < 10:
@@ -92,32 +116,39 @@ class WaveformArea(tk.Canvas):
         idx = int(frac * len(self._mins))
         if idx != self._idx_colorido:
             inicio, fim = sorted((self._idx_colorido, idx))
-            cor = self.cor_tocado if idx > self._idx_colorido else "#3d4351"
+            cor = _PALETA["tocado"] if idx > self._idx_colorido else _PALETA["barra"]
             for item in self._barras[inicio:fim]:
                 self.itemconfigure(item, fill=cor)
             self._idx_colorido = idx
-        if self._linha_pos is not None:
-            x = frac * self.winfo_width()
-            h = self.winfo_height()
-            self.coords(self._linha_pos, x, 2, x, h - 2)
+        self._mover_linha_pos()
+
+    def _mover_linha_pos(self):
+        """Move linha de posição + halo mantendo x idêntico em todos os canvases."""
+        if self._linha_pos is None:
+            return
+        w = self.winfo_width()
+        x = self._frac_atual * w
+        h = self.winfo_height()
+        self.coords(self._linha_pos, x, 2, x, h - 2)
+        for g in self._glow:
+            self.coords(g, x, 2, x, h - 2)
 
     # ---------------- interno ----------------
     def _aplicar_frac(self):
         """Pinta/posiciona conforme _frac_atual (usado pós-redraw)."""
-        if self._mins is None or self._linha_pos is None:
+        if self._mins is None:
             return
-        w = max(self.winfo_width(), 1)
         idx = int(self._frac_atual * len(self._mins))
         if idx > self._idx_colorido:
             for item in self._barras[self._idx_colorido:idx]:
-                self.itemconfigure(item, fill=self.cor_tocado)
+                self.itemconfigure(item, fill=_PALETA["tocado"])
             self._idx_colorido = idx
-        self.coords(self._linha_pos,
-                    self._frac_atual * w, 2, self._frac_atual * w, self.winfo_height() - 2)
+        self._mover_linha_pos()
 
     def _placeholder(self):
         self.delete("all")
         self._barras = []
+        self._glow = []
         self._linha_pos = None
         self._idx_colorido = 0
         self.bind("<Configure>", self._on_resize_ph)
@@ -131,7 +162,7 @@ class WaveformArea(tk.Canvas):
         w = max(self.winfo_width(), 200)
         h = max(self.winfo_height(), 40)
         self.create_text(w // 2, h // 2, text="— sem áudio carregado —",
-                         fill="#5a5f6c", tags="placeholder")
+                         fill=_PALETA["placeholder"], tags="placeholder")
 
     def _ao_clique(self, event):
         self._fazer_seek(event.x)
@@ -148,12 +179,13 @@ class WaveformArea(tk.Canvas):
     def _redesenhar(self):
         self.delete("all")
         self._barras = []
+        self._glow = []
         w = max(self.winfo_width(), 10)
         h = max(self.winfo_height(), 10)
         meio = h / 2.0
         if self._mudo:
             # stem removido do mix: linha reta fina, sem ondulações
-            self.create_line(0, meio, w, meio, fill="#3a3f4b", width=2)
+            self.create_line(0, meio, w, meio, fill=_PALETA["mudo"], width=2)
             self._idx_colorido = 0
             self._linha_pos = None
             return
@@ -170,9 +202,13 @@ class WaveformArea(tk.Canvas):
             y2 = meio - lo * escala
             x = i * bw
             item = self.create_rectangle(x, y1, x + max(1.0, bw - 0.5), y2,
-                                         fill="#3d4351", outline="")
+                                         fill=_PALETA["barra"], outline="")
             self._barras.append(item)
+        # Glow: halo largo escuro por trás da linha nítida (simula brilho)
+        for larg, cor in ((9, _PALETA["glow"]),):
+            g = self.create_line(0, 2, 0, h - 2, fill=cor, width=larg)
+            self._glow.append(g)
         self._linha_pos = self.create_line(0, 2, 0, h - 2,
-                                           fill="#f5a623", width=2)
+                                           fill=_PALETA["linha"], width=2)
         self._idx_colorido = 0
         self._aplicar_frac()  # restaura posição/cores após redraw

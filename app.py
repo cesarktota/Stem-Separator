@@ -23,7 +23,7 @@ import customtkinter as ctk
 
 import audio_utils
 from player import Player
-from waveform_canvas import WaveformArea
+from waveform_canvas import WaveformArea, define_paleta
 
 # ----------------------------------------------------------------------
 # Configuração
@@ -139,129 +139,82 @@ class App(ctk.CTk):
 
         # stems carregados: lista de dicts {nome, caminho, var_incluir, cat}
         self.stems: list[dict] = []
+        self._todos_waves: list = []
+        self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
 
         self._montar_ui()
         self._aplicar_icone_janela()
         threading.Thread(target=self._info_hardware, daemon=True).start()
-        self.after(100, self._tick_player)
+        self.after(50, self._tick_player)
 
     # ---------------- UI ----------------
     def _montar_ui(self):
         self.grid_columnconfigure(0, weight=1)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(1, weight=3)
-        self.grid_rowconfigure(2, weight=2)
+        self.grid_rowconfigure(2, weight=1)
         self.grid_rowconfigure(3, weight=0)
 
-        # --- Cabeçalho ---
-        header = ctk.CTkFrame(self, corner_radius=0)
-        header.grid(row=0, column=0, columnspan=2, sticky="ew")
-        header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            header, text="🎛️  Stem Separator", font=ctk.CTkFont(size=22, weight="bold")
-        ).grid(row=0, column=0, padx=20, pady=(14, 2), sticky="w")
-        ctk.CTkLabel(
-            header,
-            text="Separe vocals, bateria, baixo e outros instrumentos com IA (Demucs). "
-                 "Funciona em qualquer PC.",
-            text_color="gray",
-        ).grid(row=1, column=0, padx=20, pady=(0, 14), sticky="w")
-        self.lbl_hw = ctk.CTkLabel(header, text="Hardware: …", text_color="gray", anchor="e")
-        self.lbl_hw.grid(row=0, column=1, padx=20, sticky="e")
+        # --- Barra de menus superior ---
+        menu_bar = ctk.CTkFrame(self, corner_radius=0)
+        menu_bar.grid(row=0, column=0, sticky="ew")
+        menu_bar.grid_columnconfigure(4, weight=1)
+        ctk.CTkLabel(menu_bar, text="🎛️  Stem Separator",
+                     font=ctk.CTkFont(size=17, weight="bold")).grid(
+            row=0, column=0, padx=(16, 10), pady=8, sticky="w")
+        ctk.CTkButton(menu_bar, text="📂  Abrir música",
+                      command=self._escolher_arquivo).grid(row=0, column=1, padx=4, pady=8)
+        ctk.CTkButton(menu_bar, text="⚙️  Configurações", fg_color="transparent",
+                      border_width=1, command=self._abrir_configuracoes).grid(
+            row=0, column=2, padx=4, pady=8)
+        ctk.CTkButton(menu_bar, text="❓  Ajuda", fg_color="transparent",
+                      border_width=1, command=self._abrir_ajuda).grid(
+            row=0, column=3, padx=4, pady=8)
+        self.bpm_lbl = ctk.CTkLabel(menu_bar, textvariable=self.bpm_var,
+                                     text_color="#4a9eff", font=ctk.CTkFont(weight="bold"))
+        self.bpm_lbl.grid(row=0, column=5, padx=(0, 10), sticky="e")
+        self.lbl_hw = ctk.CTkLabel(menu_bar, text="Hardware: …", text_color="gray")
+        self.lbl_hw.grid(row=0, column=6, padx=(0, 16), sticky="e")
 
-        # --- Painel esquerdo: entrada e opções ---
-        painel_esq = ctk.CTkFrame(self)
-        painel_esq.grid(row=1, column=0, sticky="nsew", padx=(16, 8), pady=8)
-        painel_esq.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(painel_esq, text="Arquivo de entrada", font=ctk.CTkFont(weight="bold")).grid(
-            row=0, column=0, padx=14, pady=(14, 2), sticky="w")
-        ctk.CTkLabel(painel_esq, textvariable=self.bpm_var, text_color="#4a9eff",
-                     font=ctk.CTkFont(weight="bold")).grid(
-            row=0, column=2, padx=14, pady=(14, 2), sticky="e")
-        ctk.CTkEntry(painel_esq, textvariable=self.arquivo_entrada).grid(
-            row=1, column=0, padx=(14, 8), pady=4, sticky="ew")
-        ctk.CTkButton(painel_esq, text="Procurar…", width=100, command=self._escolher_arquivo).grid(
-            row=1, column=1, padx=(0, 8), pady=4)
-        ctk.CTkButton(painel_esq, text="Abrir pasta", width=100, command=self._abrir_pasta_entrada).grid(
-            row=1, column=2, padx=(0, 14), pady=4)
-
-        ctk.CTkLabel(painel_esq, text="Pasta de saída (stems separados)", font=ctk.CTkFont(weight="bold")).grid(
-            row=2, column=0, columnspan=3, padx=14, pady=(12, 2), sticky="w")
-        ctk.CTkEntry(painel_esq, textvariable=self.pasta_saida).grid(
-            row=3, column=0, padx=(14, 8), pady=4, sticky="ew")
-        ctk.CTkButton(painel_esq, text="Procurar…", width=100, command=self._escolher_pasta).grid(
-            row=3, column=1, padx=(0, 8), pady=4)
-        ctk.CTkButton(painel_esq, text="Abrir pasta", width=100, command=self._abrir_pasta_saida).grid(
-            row=3, column=2, padx=(0, 14), pady=4)
-
-        # --- Opções ---
-        opcoes = ctk.CTkFrame(painel_esq, fg_color="transparent")
-        opcoes.grid(row=4, column=0, columnspan=3, sticky="ew", padx=14, pady=12)
-        opcoes.grid_columnconfigure(1, weight=1)
-
-        ctk.CTkLabel(opcoes, text="Modelo de IA:").grid(row=0, column=0, sticky="w", pady=4)
-        ctk.CTkOptionMenu(opcoes, variable=self.modelo_lbl, values=list(MODELOS.keys()),
-                          command=self._modelo_mudou).grid(
-            row=0, column=1, columnspan=3, sticky="ew", padx=(10, 0), pady=4)
-
-        ctk.CTkLabel(opcoes, text="Dispositivo:").grid(row=1, column=0, sticky="w", pady=4)
-        ctk.CTkOptionMenu(opcoes, variable=self.dispositivo_lbl, values=DISPOSITIVOS).grid(
-            row=1, column=1, columnspan=3, sticky="ew", padx=(10, 0), pady=4)
-
-        self.btn_separar = ctk.CTkButton(
-            painel_esq, text="🚀  Separar Stems",
-            font=ctk.CTkFont(size=16, weight="bold"), height=44,
-            command=self._iniciar_separacao,
-        )
-        self.btn_separar.grid(row=5, column=0, columnspan=3, sticky="ew", padx=14, pady=(4, 6))
-
-        # Container da barra de progresso (grossa) + rótulo de % sobreposto no centro
-        prog_frame = ctk.CTkFrame(painel_esq, fg_color="transparent")
-        prog_frame.grid(row=6, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 6))
-        prog_frame.grid_columnconfigure(0, weight=1)
-        self.progresso = ctk.CTkProgressBar(prog_frame, height=30, progress_color="#3B8ED0")
+        # --- Linha de progresso (carregamento/separação) ---
+        prog_row = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
+        prog_row.grid(row=1, column=0, sticky="ew", padx=16, pady=(6, 0))
+        prog_row.grid_columnconfigure(0, weight=1)
+        self.progresso = ctk.CTkProgressBar(prog_row, height=26, progress_color="#3B8ED0")
         self.progresso.set(0)
-        self.progresso.grid(row=0, column=0, sticky="ew", padx=0, pady=6)
-        self.lbl_pct = ctk.CTkLabel(prog_frame, text="", fg_color="transparent",
-                                     text_color="#ffffff", font=ctk.CTkFont(size=13, weight="bold"))
+        self.progresso.grid(row=0, column=0, sticky="ew")
+        self.lbl_pct = ctk.CTkLabel(prog_row, text="", fg_color="transparent",
+                                     text_color=("#101114", "#ffffff"),
+                                     font=ctk.CTkFont(size=13, weight="bold"))
         self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
+        self.lbl_status = ctk.CTkLabel(prog_row, textvariable=self.status_var,
+                                        text_color="gray", font=ctk.CTkFont(size=11))
+        self.lbl_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        self.lbl_status = ctk.CTkLabel(painel_esq, textvariable=self.status_var, anchor="w",
-                                        wraplength=560, justify="left")
-        self.lbl_status.grid(row=7, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
+        # --- Área principal: stems separados (ocupa a maior parte da janela) ---
+        principal = ctk.CTkFrame(self)
+        principal.grid(row=2, column=0, sticky="nsew", padx=16, pady=8)
+        principal.grid_columnconfigure(0, weight=1)
+        principal.grid_rowconfigure(1, weight=1)
 
-        # --- Painel direito: stems + presets ---
-        painel_dir = ctk.CTkFrame(self)
-        painel_dir.grid(row=1, column=1, rowspan=2, sticky="nsew", padx=(8, 16), pady=8)
-        painel_dir.grid_columnconfigure(0, weight=1)
-        painel_dir.grid_rowconfigure(1, weight=1)
+        topo = ctk.CTkFrame(principal, fg_color="transparent")
+        topo.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 2))
+        topo.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(topo, text="🎧  Stems separados", font=ctk.CTkFont(size=16, weight="bold")).grid(
+            row=0, column=0, sticky="w")
+        ctk.CTkLabel(topo, text="Marcado = audível no mix ao vivo", text_color="gray",
+                     font=ctk.CTkFont(size=11)).grid(row=0, column=1, padx=10)
+        ctk.CTkButton(topo, text="✅  Selecionar todos", width=140,
+                      command=lambda: self._selecionar_todos(True)).grid(row=0, column=2, padx=4)
+        ctk.CTkButton(topo, text="⬜  Desmarcar todos", width=140,
+                      command=lambda: self._selecionar_todos(False)).grid(row=0, column=3, padx=4)
 
-        ctk.CTkLabel(painel_dir, text="🎧  Stems separados", font=ctk.CTkFont(size=16, weight="bold")).grid(
-            row=0, column=0, sticky="w", padx=14, pady=(14, 4))
-
-        self.frame_stems = ctk.CTkScrollableFrame(painel_dir)
-        self.frame_stems.grid(row=1, column=0, sticky="nsew", padx=14, pady=4)
-
-        # Botões de mix
-        presets = ctk.CTkFrame(painel_dir, fg_color="transparent")
-        presets.grid(row=2, column=0, sticky="ew", padx=14, pady=(8, 4))
-        presets.grid_columnconfigure((0, 1), weight=1)
-        ctk.CTkLabel(
-            presets,
-            text="Marcado = audível no mix ao vivo (desmarcado silencia na hora):",
-            text_color="gray", font=ctk.CTkFont(size=11),
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-        ctk.CTkButton(presets, text="✅  Selecionar todos", command=lambda: self._selecionar_todos(True)).grid(
-            row=1, column=0, sticky="ew", padx=(0, 4), pady=4)
-        ctk.CTkButton(presets, text="⬜  Desmarcar todos", command=lambda: self._selecionar_todos(False)).grid(
-            row=1, column=1, sticky="ew", padx=(4, 0), pady=4)
+        self.frame_stems = ctk.CTkScrollableFrame(principal)
+        self.frame_stems.grid(row=1, column=0, sticky="nsew", padx=10, pady=(2, 10))
 
         # --- Barra inferior: player completo ---
         player_bar = ctk.CTkFrame(self)
-        player_bar.grid(row=3, column=0, columnspan=2, sticky="ew", padx=16, pady=(8, 16))
+        player_bar.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 16))
         player_bar.grid_columnconfigure(4, weight=1)
 
         self.btn_play = ctk.CTkButton(player_bar, text="▶", width=56, height=40,
@@ -277,9 +230,9 @@ class App(ctk.CTk):
         ctk.CTkLabel(tempo, textvariable=self.faixa_lbl, text_color="gray",
                      font=ctk.CTkFont(size=11)).grid(row=1, column=0)
 
-        self.wave = WaveformArea(player_bar, on_seek=self._seek,
-                                  bg="#181a20", height=72)
+        self.wave = WaveformArea(player_bar, on_seek=self._seek, height=72)
         self.wave.grid(row=0, column=4, sticky="nsew", padx=8, pady=10)
+        self._todos_waves.append(self.wave)
         player_bar.grid_rowconfigure(0, weight=1)
 
         vol = ctk.CTkFrame(player_bar, fg_color="transparent", width=150)
@@ -308,6 +261,8 @@ class App(ctk.CTk):
             self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
             self.bpm_var.set("BPM: analisando…")
             threading.Thread(target=self._calcular_bpm, args=(path,), daemon=True).start()
+            # Separação automática ao abrir a música (sem botão Separar)
+            self._iniciar_separacao()
 
     def _calcular_bpm(self, caminho: str):
         """Roda em thread de fundo: estima o BPM do arquivo de entrada."""
@@ -351,6 +306,128 @@ class App(ctk.CTk):
             pass
         if self.player:
             self.player.set_volume(float(v))
+
+    def _set_volume_stem(self, i: int, v: float):
+        """Volume individual de um stem (slider da linha), ao vivo."""
+        if self.player:
+            self.player.set_volume_stem(i, v)
+
+    # ---------------- configurações e ajuda ----------------
+    def _abrir_configuracoes(self):
+        win = ctk.CTkToplevel(self)
+        win.title("Configurações")
+        win.geometry("440x380")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grid_columnconfigure(0, weight=1)
+
+        def rotulo(txt):
+            ctk.CTkLabel(win, text=txt, font=ctk.CTkFont(weight="bold")).grid(
+                row=rotulo.n, column=0, sticky="w", padx=18, pady=(14, 2))
+            rotulo.n += 1
+        rotulo.n = 0
+
+        # --- Pasta de saída ---
+        rotulo("Pasta de saída (stems separados)")
+        linha_p = ctk.CTkFrame(win, fg_color="transparent")
+        linha_p.grid(row=rotulo.n, column=0, sticky="ew", padx=18)
+        linha_p.grid_columnconfigure(0, weight=1)
+        rotulo.n += 1
+        ctk.CTkEntry(linha_p, textvariable=self.pasta_saida).grid(
+            row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(linha_p, text="Procurar…", width=90,
+                      command=self._escolher_pasta).grid(row=0, column=1)
+        ctk.CTkButton(linha_p, text="Usar padrão", width=90, fg_color="transparent",
+                      border_width=1, command=self._usar_pasta_padrao).grid(
+            row=0, column=2, padx=(6, 0))
+
+        # --- Tema ---
+        rotulo("Tema")
+        tema_var = ctk.StringVar(value="Escuro" if self._tema_atual == "dark" else "Claro")
+        ctk.CTkOptionMenu(win, variable=tema_var, values=["Escuro", "Claro"],
+                          command=self._trocar_tema).grid(
+            row=rotulo.n, column=0, sticky="ew", padx=18, pady=(2, 0))
+        rotulo.n += 1
+
+        # --- Modelo de IA ---
+        rotulo("Modelo de IA")
+        ctk.CTkOptionMenu(win, variable=self.modelo_lbl, values=list(MODELOS.keys()),
+                          command=self._modelo_mudou).grid(
+            row=rotulo.n, column=0, sticky="ew", padx=18, pady=(2, 0))
+        rotulo.n += 1
+
+        # --- Dispositivo ---
+        rotulo("Dispositivo")
+        ctk.CTkOptionMenu(win, variable=self.dispositivo_lbl, values=DISPOSITIVOS).grid(
+            row=rotulo.n, column=0, sticky="ew", padx=18, pady=(2, 0))
+        rotulo.n += 1
+
+        ctk.CTkButton(win, text="Fechar", command=win.destroy).grid(
+            row=rotulo.n, column=0, pady=18, padx=18, sticky="e")
+
+    def _usar_pasta_padrao(self):
+        """Volta a pasta de saída para o padrão (subpasta do app por modelo)."""
+        self._pasta_custom = False
+        entrada = self.arquivo_entrada.get().strip()
+        if entrada:
+            self.pasta_saida.set(pasta_saida_padrao(entrada, MODELOS[self.modelo_lbl.get()]))
+
+    def _trocar_tema(self, nome: str):
+        """Alterna claro/escuro: CTk + paleta dos canvases de waveform."""
+        modo = "light" if nome.strip().lower().startswith("clar") else "dark"
+        self._tema_atual = modo
+        ctk.set_appearance_mode(modo)
+        if modo == "light":
+            define_paleta(bg="#ececf1", barra="#7d8494", tocado="#2f7fd1",
+                          linha="#d97706", glow="#f3ddb0", mudo="#c2c6cf",
+                          placeholder="#8a8f9c")
+        else:
+            define_paleta(bg="#181a20", barra="#3d4351", tocado="#3B8ED0",
+                          linha="#f5a623", glow="#7a5210", mudo="#3a3f4b",
+                          placeholder="#5a5f6c")
+        for w in self._todos_waves:
+            try:
+                w.redesenhar_se_tem_dados()
+            except Exception:
+                pass
+
+    def _abrir_ajuda(self):
+        win = ctk.CTkToplevel(self)
+        win.title("Ajuda")
+        win.geometry("640x520")
+        win.transient(self)
+        win.grid_columnconfigure(0, weight=1)
+        win.grid_rowconfigure(0, weight=1)
+        texto = (
+            "COMO USAR\n"
+            "─────────\n"
+            "1. Clique em \"📂 Abrir música\" e escolha um arquivo de áudio\n"
+            "   (MP3, WAV, FLAC ou OGG). A separação dos stems começa sozinha\n"
+            "   — acompanhe pela barra de progresso no topo.\n\n"
+            "2. Quando terminar, cada instrumento aparece como uma linha com:\n"
+            "   • Checkbox — liga/desliga AO VIVO (sem pausar a música)\n"
+            "   • Waveform — clique em qualquer onda para ir àquele ponto\n"
+            "   • Slider — volume individual daquele instrumento\n\n"
+            "3. Use ▶/⏸ na barra inferior para tocar/pausar o mix, e o slider\n"
+            "   \"Volume\" da barra inferior para o volume GERAL (ele escala\n"
+            "   todos os canais proporcionalmente).\n\n"
+            "4. \"✅ Selecionar todos\" / \"⬜ Desmarcar todos\" fazem o mesmo\n"
+            "   que marcar/desmarcar os checkboxes, de uma vez.\n\n"
+            "CONFIGURAÇÕES\n"
+            "─────────\n"
+            "• Pasta de saída: padrão é <pasta do app>\\stems\\<música>\\<modelo>.\n"
+            "• Tema: claro ou escuro.\n"
+            "• Modelo de IA: \"HTDemucs\" (4 stems) é o mais rápido; \"HTDemucs 6S\"\n"
+            "  separa também guitarra e piano (6 stems), mais lento.\n"
+            "• Dispositivo: \"GPU NVIDIA (CUDA)\" acelera se houver placa;\n"
+            "  sem GPU ou com GPU AMD, use CPU (mais lento, funciona igual).\n\n"
+            "A separação usa a IA Demucs (facebookresearch/demucs) e roda\n"
+            "100% no seu computador — nada é enviado para a internet."
+        )
+        ctk.CTkLabel(win, text=texto, justify="left", font=ctk.CTkFont(family="Consolas", size=12),
+                     anchor="nw").grid(row=0, column=0, sticky="nsew", padx=18, pady=14)
+        ctk.CTkButton(win, text="Fechar", command=win.destroy).grid(
+            row=1, column=0, pady=(0, 14), padx=18, sticky="e")
 
     def _log(self, msg: str):
         """Substitui o antigo campo de log: extrai % de progresso do Demucs
@@ -420,7 +497,6 @@ class App(ctk.CTk):
                 self._log("AVISO: 'GPU NVIDIA' pedido mas não há CUDA — usando CPU.")
                 disp = "Somente CPU"
 
-        self.btn_separar.configure(state="disabled", text="Separando… aguarde")
         self.progresso.set(0)
         self.status_var.set("Carregando música e preparando separação…")
         self._limpar_stems()
@@ -457,7 +533,6 @@ class App(ctk.CTk):
             self.after(0, self._separacao_erro, str(e))
 
     def _separacao_ok(self, stems, pasta):
-        self.btn_separar.configure(state="normal", text="🚀  Separar Stems")
         self.progresso.set(1)
         self._limpar_stems()
         if not stems:
@@ -474,7 +549,6 @@ class App(ctk.CTk):
         self._log("Dica: desmarque um stem para silenciá-lo ao vivo (a onda dele fica reta).")
 
     def _separacao_erro(self, msg):
-        self.btn_separar.configure(state="normal", text="🚀  Separar Stems")
         self.status_var.set(f"❌ Erro: {msg}")
 
     def _limpar_stems(self):
@@ -494,15 +568,26 @@ class App(ctk.CTk):
         linha = ctk.CTkFrame(self.frame_stems)
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(2, weight=1)
+        # Coluna do rótulo com largura FIXA: garante que todos os canvases de
+        # waveform tenham exatamente a mesma largura => as linhas laranja de
+        # posição ficam perfeitamente alinhadas entre os stems.
+        linha.grid_columnconfigure(1, minsize=120)
 
         ctk.CTkCheckBox(linha, text="", variable=var, width=18,
                         command=lambda s=stem, i=idx: self._alternar_stem(s, i)).grid(
             row=0, column=0, padx=(8, 0), pady=8)
-        ctk.CTkLabel(linha, text=f"🎵 {nome}\n({cat})", font=ctk.CTkFont(size=12), justify="left").grid(
+        ctk.CTkLabel(linha, text=f"🎵 {nome}\n({cat})", width=110, anchor="w",
+                     font=ctk.CTkFont(size=12), justify="left").grid(
             row=0, column=1, padx=6, pady=8, sticky="w")
-        wave = WaveformArea(linha, bg="#181a20", height=48, on_seek=self._seek)
+        wave = WaveformArea(linha, height=48, on_seek=self._seek)
         wave.grid(row=0, column=2, sticky="nsew", padx=4, pady=6)
+        self._todos_waves.append(wave)
         stem["wave"] = wave
+        # Volume individual deste stem (aplica ao vivo, sem pausar)
+        vol_stem = ctk.CTkSlider(linha, from_=0, to=1, width=90,
+                                 command=lambda v, i=idx: self._set_volume_stem(i, float(v)))
+        vol_stem.set(1.0)
+        vol_stem.grid(row=0, column=3, padx=(6, 14), pady=8)
         # Calcula os picos em segundo plano para não travar a UI
         threading.Thread(target=self._carregar_wave_bg, args=(caminho, wave), daemon=True).start()
 
@@ -595,7 +680,7 @@ class App(ctk.CTk):
             if p.tocando and dur > 0 and pos >= dur - 0.05 and not p.som_ativo():
                 p.congelar_fim()
                 self.btn_play.configure(text="▶")
-        self.after(100, self._tick_player)
+        self.after(50, self._tick_player)
 
 
 

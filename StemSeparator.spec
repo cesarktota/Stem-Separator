@@ -35,7 +35,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['torch._inductor', 'torch._dynamo', 'huggingface_hub', 'hf_xet', 'sympy', 'networkx', 'pydoc', 'tkinter.test', 'lib2to3', 'numpy.tests', 'pygame.examples', 'pygame.pkgconfig', 'matplotlib', 'scipy', 'pandas', 'IPython'],
     noarchive=False,
     optimize=0,
 )
