@@ -28,7 +28,7 @@ o melhor separador open-source disponível.
 - **Barra de progresso com % numérico** durante a separação (alimentada pelo
   progresso real do modelo)
 - **Executável único** (opcional): `build_exe.bat` gera `dist\StemSeparator.exe`
-  (~190 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
+  (~330 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
   com GPU AMD ou NVIDIA — sem precisar instalar Python
 - **Atalho na Área de Trabalho**: criado automaticamente pelo `instalar.bat`
   (ou manualmente com `python atalho.py`), com ícone próprio gerado em `icone.ico`
