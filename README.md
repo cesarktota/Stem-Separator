@@ -11,7 +11,6 @@ o melhor separador open-source disponível.
 ## ✨ Funcionalidades
 
 - Separar em **4 stems**: bateria, baixo, vocais e outros — ou **6 stems** (+ guitarra e piano)
-- Opção **"apenas vocais vs. resto"** (2 faixas)
 - **Funciona em qualquer PC**:
   - Sem placa de vídeo → roda em CPU automaticamente
   - GPU AMD → PyTorch não usa CUDA no Windows, então roda em CPU (mais lento, mas funcional)
@@ -50,9 +49,8 @@ o melhor separador open-source disponível.
    - Escolha o modelo de IA e o dispositivo (Automático é o padrão)
    - Clique em **🚀 Separar Stems** e aguarde (na primeira execução o Demucs baixa
      os pesos do modelo, ~80–300 MB, uma única vez)
-   - Use os botões **▶** dos stems ou da barra inferior para ouvir; clique na
-     forma de onda para navegar; use os **mixes rápidos** para criar versões
-     "sem vocal", "sem bateria" etc.
+   - Marque/desmarque os stems com os **checkboxes** para montar o mix ao
+     vivo; clique em qualquer forma de onda para navegar na reprodução
 
 ## ⚙️ Requisitos
 
@@ -105,6 +103,9 @@ o melhor separador open-source disponível.
 - [customtkinter](https://github.com/TomSchimansky/CustomTkinter) — interface moderna (MIT)
 - [pygame](https://github.com/pygame/pygame) — reprodução de áudio (LGPL)
 - [PyTorch](https://pytorch.org) — motor de IA (BSD)
+
+💡 Este projeto foi desenvolvido no [LM Studio Bionic](https://lmstudio.ai) com o modelo **Qwen4 35B A3B**.
+
 ## ⚠️ Aviso sobre direitos autorais
 
 Este software separa os instrumentos de arquivos de áudio que **você fornecer**.

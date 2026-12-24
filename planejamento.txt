@@ -254,3 +254,17 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [OK] PUSH realizado: commit 191635c (main -> GitHub).
 [OK] USUÁRIO CONFIRMOU: música em velocidade normal, seek e religar de
      stems funcionando. Bug encerrado.
+
+✅ SESSÃO 12 — v0.2 lançado + ajustes (24/12/2026)
+------------------------------------------------------
+[OK] Usuário lançou o release v0.2 no GitHub (exe 14:13 com fix da velocidade)
+[OK] Botão "Separar apenas vocais vs. resto (2 stems)" removido do app.py
+     (somente checkbox, variável som_voz e args --two-stems removidos)
+[OK] Subtítulo do app: removido "com GPU NVIDIA é muito mais rápido"
+[OK] README: creditado "Desenvolvido no LM Studio Bionic com Qwen4 35B A3B";
+     removida menção à opção 2 stems; instrução de uso atualizada (checkboxes)
+[OK] Exe rebuildado 15:45, headless OK (4 stems)
+[?] BPM: possível detectar via onset envelope + autocorrelação (librosa).
+     Aguardando decisão do usuário se quer no app (peso extra no exe).
+[?] Prints no README: usuário vai fazer upload das imagens no repo (pasta
+     /docs ou imagens soltas) e referenciar com ![...](caminho).

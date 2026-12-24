@@ -132,7 +132,6 @@ class App(ctk.CTk):
         self.pasta_saida = ctk.StringVar(value="")
         self.modelo_lbl = ctk.StringVar(value=list(MODELOS.keys())[0])
         self.dispositivo_lbl = ctk.StringVar(value=DISPOSITIVOS[0])
-        self.som_voz = ctk.BooleanVar(value=False)
         self.status_var = ctk.StringVar(value="Pronto. Selecione um arquivo de áudio.")
         self.tempo_lbl = ctk.StringVar(value="00:00 / 00:00")
         self.faixa_lbl = ctk.StringVar(value="—")
@@ -165,7 +164,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(
             header,
             text="Separe vocals, bateria, baixo e outros instrumentos com IA (Demucs). "
-                 "Funciona em qualquer PC — com GPU NVIDIA é muito mais rápido.",
+                 "Funciona em qualquer PC.",
             text_color="gray",
         ).grid(row=1, column=0, padx=20, pady=(0, 14), sticky="w")
         self.lbl_hw = ctk.CTkLabel(header, text="Hardware: …", text_color="gray", anchor="e")
@@ -207,11 +206,6 @@ class App(ctk.CTk):
         ctk.CTkLabel(opcoes, text="Dispositivo:").grid(row=1, column=0, sticky="w", pady=4)
         ctk.CTkOptionMenu(opcoes, variable=self.dispositivo_lbl, values=DISPOSITIVOS).grid(
             row=1, column=1, columnspan=3, sticky="ew", padx=(10, 0), pady=4)
-
-        ctk.CTkCheckBox(
-            opcoes, text="Separar apenas vocais vs. resto (2 stems)",
-            variable=self.som_voz,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 4))
 
         self.btn_separar = ctk.CTkButton(
             painel_esq, text="🚀  Separar Stems",
@@ -415,19 +409,17 @@ class App(ctk.CTk):
         self._limpar_stems()
 
         self.thread_sep = threading.Thread(
-            target=self._separar_bg, args=(entrada, saida, modelo, self.som_voz.get(), disp),
+            target=self._separar_bg, args=(entrada, saida, modelo, disp),
             daemon=True,
         )
         self.thread_sep.start()
 
-    def _separar_bg(self, entrada, saida, modelo, som_voz, disp):
+    def _separar_bg(self, entrada, saida, modelo, disp):
         try:
             import demucs.separate
             args = ["-n", modelo, "-o", saida, "--filename", "{stem}.{ext}"]
             if disp == "Somente CPU":
                 args += ["-d", "cpu"]
-            if som_voz:
-                args += ["--two-stems", "vocals"]
             args.append(entrada)
 
             self._log(f"— Separando com modelo {modelo} (dispositivo: {disp}) …")
