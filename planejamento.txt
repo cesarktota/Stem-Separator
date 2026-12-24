@@ -285,3 +285,16 @@ PLANEJAMENTO — App Separador de Stems (Windows)
      Musicas reais: dois mp3 do usuario deram 62 e 123 (mesma familia).
 [OK] Exe rebuildado 16:26; headless confirmou BPM dentro do exe (129).
 [?] Prints no README: aguardando upload das imagens pelo usuario.
+
+🔧 SESSÃO 14 — sincronia das linhas laranja entre waveforms (24/12/2026)
+---------------------------------------------------------------------------
+[DIAGNÓSTICO] O tick já usa fração única em todos os canvases, mas cada
+  canvas guarda estado próprio (_idx_colorido/_linha_pos) que ZERA a cada
+  _redesenhar() (resize/hover). Se um canvas sofre redraw num instante,
+  ele "perde" a posição e só volta no tick seguinte (100ms) => sensação de
+  100-500ms de atraso entre stems.
+[FIX] WaveformArea agora memoriza _frac_atual em TODO atualizar_frac() e
+  restaura cores+linha imediatamente após qualquer redraw via
+  _aplicar_frac(). Teste: 4 canvases com redraws forçados => linhas 100%
+  alinhadas (todas em 576.0).
+[OK] Exe rebuildado 18:26; smoke OK.

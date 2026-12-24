@@ -25,6 +25,7 @@ class WaveformArea(tk.Canvas):
         self._dur = 0.0
         self._barras: list[int] = []      # ids dos itens no canvas
         self._idx_colorido = 0             # até qual coluna já está "tocada"
+        self._frac_atual = 0.0             # última fração recebida (sobrevive a redraws)
         self._linha_pos = None
         self.bind("<Button-1>", self._ao_clique)
         self.bind("<B1-Motion>", self._ao_arrastar)
@@ -81,10 +82,13 @@ class WaveformArea(tk.Canvas):
 
     def atualizar_frac(self, frac: float):
         """Mesma coisa, mas com fração 0..1 já calculada — garante que TODOS os
-        waveforms da tela usem exatamente a mesma posição (linhas alinhadas)."""
+        waveforms da tela usem exatamente a mesma posição (linhas alinhadas).
+        A fração é SEMPRE memorizada (_frac_atual) e restaurada após qualquer
+        redraw, para que nenhum canvas "atrase" os outros."""
+        frac = max(0.0, min(1.0, frac))
+        self._frac_atual = frac
         if self._mins is None or self.winfo_width() < 10:
             return
-        frac = max(0.0, min(1.0, frac))
         idx = int(frac * len(self._mins))
         if idx != self._idx_colorido:
             inicio, fim = sorted((self._idx_colorido, idx))
@@ -98,10 +102,24 @@ class WaveformArea(tk.Canvas):
             self.coords(self._linha_pos, x, 2, x, h - 2)
 
     # ---------------- interno ----------------
+    def _aplicar_frac(self):
+        """Pinta/posiciona conforme _frac_atual (usado pós-redraw)."""
+        if self._mins is None or self._linha_pos is None:
+            return
+        w = max(self.winfo_width(), 1)
+        idx = int(self._frac_atual * len(self._mins))
+        if idx > self._idx_colorido:
+            for item in self._barras[self._idx_colorido:idx]:
+                self.itemconfigure(item, fill=self.cor_tocado)
+            self._idx_colorido = idx
+        self.coords(self._linha_pos,
+                    self._frac_atual * w, 2, self._frac_atual * w, self.winfo_height() - 2)
+
     def _placeholder(self):
         self.delete("all")
         self._barras = []
         self._linha_pos = None
+        self._idx_colorido = 0
         self.bind("<Configure>", self._on_resize_ph)
         self._draw_placeholder_text()
 
@@ -157,3 +175,4 @@ class WaveformArea(tk.Canvas):
         self._linha_pos = self.create_line(0, 2, 0, h - 2,
                                            fill="#f5a623", width=2)
         self._idx_colorido = 0
+        self._aplicar_frac()  # restaura posição/cores após redraw
