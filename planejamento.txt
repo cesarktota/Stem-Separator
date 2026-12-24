@@ -195,3 +195,5 @@ PLANEJAMENTO — App Separador de Stems (Windows)
      o exe — os pesos htdemucs + htdemucs_6s estão embutidos e o combobox só
      oferece esses 2 modelos. Linha removida da descrição sugerida.
 [EM ANDAMENTO] Rebuild do exe com as mudanças acima, depois commit + push.
+[OK] Rebuild do exe concluído e testado (MP3 → 4 stems, sem download)
+[OK] Commit 6052372 enviado ao GitHub (push sucesso)
