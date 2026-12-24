@@ -71,10 +71,13 @@ def pasta_app():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def pasta_saida_padrao(caminho_entrada):
-    """stems/<nome do arquivo original> dentro da pasta do próprio app."""
+def pasta_saida_padrao(caminho_entrada, modelo="htdemucs"):
+    """stems/<nome do arquivo original>/<modelo> dentro da pasta do próprio app.
+
+    A subpasta por modelo evita que stems de modelos diferentes se misturem
+    na mesma pasta (o que duplicava/atrofiava as categorias de voz etc.)."""
     nome = os.path.splitext(os.path.basename(caminho_entrada))[0]
-    return os.path.join(pasta_app(), "stems", nome)
+    return os.path.join(pasta_app(), "stems", nome, modelo)
 
 
 def configurar_pesos_embutidos():
@@ -137,6 +140,7 @@ class App(ctk.CTk):
         # stems carregados: lista de dicts {nome, caminho, var_incluir, cat}
         self.stems: list[dict] = []
         self._pausado_ui = False
+        self._pasta_custom = False  # usuário escolheu a pasta manualmente?
 
         self._montar_ui()
         self._aplicar_icone_janela()
@@ -196,7 +200,8 @@ class App(ctk.CTk):
         opcoes.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(opcoes, text="Modelo de IA:").grid(row=0, column=0, sticky="w", pady=4)
-        ctk.CTkOptionMenu(opcoes, variable=self.modelo_lbl, values=list(MODELOS.keys())).grid(
+        ctk.CTkOptionMenu(opcoes, variable=self.modelo_lbl, values=list(MODELOS.keys()),
+                          command=self._modelo_mudou).grid(
             row=0, column=1, columnspan=3, sticky="ew", padx=(10, 0), pady=4)
 
         ctk.CTkLabel(opcoes, text="Dispositivo:").grid(row=1, column=0, sticky="w", pady=4)
@@ -215,15 +220,15 @@ class App(ctk.CTk):
         )
         self.btn_separar.grid(row=5, column=0, columnspan=3, sticky="ew", padx=14, pady=(4, 6))
 
-        # Container da barra de progresso + rótulo de % sobreposto no centro
-        prog_frame = ctk.CTkFrame(painel_esq, fg_color="transparent", height=22)
+        # Container da barra de progresso (grossa) + rótulo de % sobreposto no centro
+        prog_frame = ctk.CTkFrame(painel_esq, fg_color="transparent")
         prog_frame.grid(row=6, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 6))
         prog_frame.grid_columnconfigure(0, weight=1)
-        self.progresso = ctk.CTkProgressBar(prog_frame)
+        self.progresso = ctk.CTkProgressBar(prog_frame, height=30, progress_color="#3B8ED0")
         self.progresso.set(0)
-        self.progresso.grid(row=0, column=0, sticky="ew")
+        self.progresso.grid(row=0, column=0, sticky="ew", padx=0, pady=6)
         self.lbl_pct = ctk.CTkLabel(prog_frame, text="", fg_color="transparent",
-                                     text_color="#e8e8e8", font=ctk.CTkFont(size=12, weight="bold"))
+                                     text_color="#ffffff", font=ctk.CTkFont(size=13, weight="bold"))
         self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
 
         self.lbl_status = ctk.CTkLabel(painel_esq, textvariable=self.status_var, anchor="w",
@@ -242,22 +247,19 @@ class App(ctk.CTk):
         self.frame_stems = ctk.CTkScrollableFrame(painel_dir)
         self.frame_stems.grid(row=1, column=0, sticky="nsew", padx=14, pady=4)
 
-        # Presets rápidos
+        # Botões de mix
         presets = ctk.CTkFrame(painel_dir, fg_color="transparent")
         presets.grid(row=2, column=0, sticky="ew", padx=14, pady=(8, 4))
         presets.grid_columnconfigure((0, 1), weight=1)
-        ctk.CTkLabel(presets, text="Mixes rápidos (pós-separação):", text_color="gray").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-        ctk.CTkButton(presets, text="🎤 Remover apenas vocal", command=lambda: self._preset("voz")).grid(
+        ctk.CTkLabel(
+            presets,
+            text="Marque os stems que deseja REMOVER (a onda deles fica reta):",
+            text_color="gray", font=ctk.CTkFont(size=11),
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        ctk.CTkButton(presets, text="🔊  Mix completo (todos)", command=self._mix_todos).grid(
             row=1, column=0, sticky="ew", padx=(0, 4), pady=4)
-        ctk.CTkButton(presets, text="🥁 Remover apenas bateria", command=lambda: self._preset("bateria")).grid(
+        ctk.CTkButton(presets, text="🗑️  Remover selecionados", command=self._mix_remover_marcados).grid(
             row=1, column=1, sticky="ew", padx=(4, 0), pady=4)
-        ctk.CTkButton(presets, text="🎸 Remover apenas baixo", command=lambda: self._preset("baixo")).grid(
-            row=2, column=0, sticky="ew", padx=(0, 4), pady=4)
-        ctk.CTkButton(presets, text="🎛️ Mix personalizado (marcados)", command=self._mix_marcados).grid(
-            row=2, column=1, sticky="ew", padx=(4, 0), pady=4)
-        ctk.CTkButton(presets, text="🔊 Mix completo (todos)", command=self._mix_todos).grid(
-            row=3, column=0, columnspan=2, sticky="ew", pady=4)
 
         # --- Barra inferior: player completo ---
         player_bar = ctk.CTkFrame(self)
@@ -282,13 +284,19 @@ class App(ctk.CTk):
         self.wave.grid(row=0, column=4, sticky="nsew", padx=8, pady=10)
         player_bar.grid_rowconfigure(0, weight=1)
 
-        vol = ctk.CTkFrame(player_bar, fg_color="transparent", width=140)
+        vol = ctk.CTkFrame(player_bar, fg_color="transparent", width=150)
         vol.grid(row=0, column=5, padx=(4, 14), pady=10)
         vol.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(vol, text="Volume", text_color="gray", font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="w")
-        slider = ctk.CTkSlider(vol, from_=0, to=1, command=self._set_volume)
-        slider.set(0.8)
-        slider.grid(row=1, column=0, sticky="ew")
+        vol_linha = ctk.CTkFrame(vol, fg_color="transparent")
+        vol_linha.grid(row=1, column=0, sticky="ew")
+        vol_linha.grid_columnconfigure(0, weight=1)
+        self.vol_slider = ctk.CTkSlider(vol_linha, from_=0, to=1, command=self._set_volume)
+        self.vol_slider.set(0.8)
+        self.vol_slider.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.vol_pct_lbl = ctk.CTkLabel(vol_linha, text="80%", width=38, anchor="e",
+                                         font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
+        self.vol_pct_lbl.grid(row=0, column=1, sticky="e")
         if self.player is None:
             self._log("AVISO: nenhum dispositivo de áudio disponível; reprodução desativada.")
 
@@ -298,13 +306,22 @@ class App(ctk.CTk):
         path = filedialog.askopenfilename(title="Escolha o arquivo de áudio", filetypes=FORMATOS_SUPORTADOS)
         if path:
             self.arquivo_entrada.set(path)
-            self.pasta_saida.set(pasta_saida_padrao(path))
+            self._pasta_custom = False
+            self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
 
     def _escolher_pasta(self):
         from tkinter import filedialog
         path = filedialog.askdirectory(title="Escolha a pasta de saída")
         if path:
+            self._pasta_custom = True
             self.pasta_saida.set(path)
+
+    def _modelo_mudou(self, _valor=None):
+        """Ao trocar o modelo de IA, atualiza a pasta de saída padrão para a
+        subpasta daquele modelo (só se o usuário não escolheu pasta manualmente)."""
+        entrada = self.arquivo_entrada.get().strip()
+        if entrada and not self._pasta_custom:
+            self.pasta_saida.set(pasta_saida_padrao(entrada, MODELOS[self.modelo_lbl.get()]))
 
     def _abrir_pasta_entrada(self):
         p = self.arquivo_entrada.get().strip()
@@ -317,6 +334,10 @@ class App(ctk.CTk):
             os.startfile(p)
 
     def _set_volume(self, v):
+        try:
+            self.vol_pct_lbl.configure(text=f"{int(round(float(v) * 100))}%")
+        except Exception:
+            pass
         if self.player:
             self.player.set_volume(float(v))
 
@@ -373,13 +394,14 @@ class App(ctk.CTk):
             self.status_var.set("⏳ Separação já em andamento…")
             return
 
-        saida = self.pasta_saida.get().strip()
-        if not saida:
-            saida = pasta_saida_padrao(entrada)
+        modelo = MODELOS[self.modelo_lbl.get()]
+        if self._pasta_custom:
+            saida = self.pasta_saida.get().strip() or pasta_saida_padrao(entrada, modelo)
+        else:
+            # sempre coerente com o modelo escolhido (subpasta por modelo)
+            saida = pasta_saida_padrao(entrada, modelo)
         os.makedirs(saida, exist_ok=True)
         self.pasta_saida.set(saida)
-
-        modelo = MODELOS[self.modelo_lbl.get()]
         disp = self.dispositivo_lbl.get()
         if disp == "GPU NVIDIA (CUDA)":
             ok, nome = detectar_gpu_torch()
@@ -436,7 +458,7 @@ class App(ctk.CTk):
             self._adicionar_stem(nome, caminho)
         self.status_var.set(f"✅ Concluído! {len(stems)} stem(s) em: {pasta}")
         self._log(f"Stems gerados: {', '.join(n for n, _ in stems)}")
-        self._log("Dica: use os botões de preset à direita para criar mixes rápidos.")
+        self._log("Dica: marque um stem para removê-lo do mix (a onda fica reta) e use os dois botões de mix.")
 
     def _separacao_erro(self, msg):
         self.btn_separar.configure(state="normal", text="🚀  Separar Stems")
@@ -448,23 +470,45 @@ class App(ctk.CTk):
         self.stems = []
 
     def _adicionar_stem(self, nome: str, caminho: str):
-        var = ctk.BooleanVar(value=True)
+        var = ctk.BooleanVar(value=False)  # marcado = REMOVER do mix
         cat = audio_utils.classificar_stem(nome)
-        self.stems.append({"nome": nome, "caminho": caminho, "var": var, "cat": cat})
+        stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None}
+        self.stems.append(stem)
 
         linha = ctk.CTkFrame(self.frame_stems)
         linha.grid(sticky="ew", padx=4, pady=4)
-        linha.grid_columnconfigure(1, weight=1)
+        linha.grid_columnconfigure(2, weight=1)
 
-        ctk.CTkCheckBox(linha, text="", variable=var, width=18).grid(row=0, column=0, padx=(8, 0), pady=8)
-        ctk.CTkLabel(linha, text=f"🎵  {nome}  ({cat})", font=ctk.CTkFont(size=13)).grid(
+        ctk.CTkCheckBox(linha, text="", variable=var, width=18,
+                        command=lambda s=stem: self._alternar_mudo(s)).grid(
+            row=0, column=0, padx=(8, 0), pady=8)
+        ctk.CTkLabel(linha, text=f"🎵 {nome}\n({cat})", font=ctk.CTkFont(size=12), justify="left").grid(
             row=0, column=1, padx=6, pady=8, sticky="w")
+        wave = WaveformArea(linha, bg="#181a20", height=48, on_seek=self._seek)
+        wave.grid(row=0, column=2, sticky="nsew", padx=4, pady=6)
+        stem["wave"] = wave
         ctk.CTkButton(linha, text="▶", width=40,
                       command=lambda c=caminho, n=nome: self._tocar_stem(c, n)).grid(
-            row=0, column=2, padx=4, pady=8)
+            row=0, column=3, padx=4, pady=8)
         ctk.CTkButton(linha, text="📁", width=40,
                       command=lambda c=caminho: os.startfile(os.path.dirname(c))).grid(
-            row=0, column=3, padx=(0, 8), pady=8)
+            row=0, column=4, padx=(0, 8), pady=8)
+        # Calcula os picos em segundo plano para não travar a UI
+        threading.Thread(target=self._carregar_wave_bg, args=(caminho, wave), daemon=True).start()
+
+    def _carregar_wave_bg(self, caminho: str, wave):
+        """Calcula os picos do arquivo em thread e desenha na UI via after()."""
+        try:
+            from audio_utils import calcular_picos
+            mins, maxs, dur = calcular_picos(caminho, 800)
+            self.after(0, lambda: wave.carregar_dados(mins, maxs, dur))
+        except Exception:
+            pass
+
+    def _alternar_mudo(self, stem: dict):
+        """Mostra/esconde a ondulação do waveform conforme o checkbox (remover)."""
+        if stem.get("wave") is not None:
+            stem["wave"].definir_mudo(stem["var"].get())
 
     # ---------------- player ----------------
     def _tocar_stem(self, caminho: str, nome: str):
@@ -501,6 +545,9 @@ class App(ctk.CTk):
         self.btn_play.configure(text="▶")
         self.tempo_lbl.set("00:00 / 00:00")
         self.wave.limpar()
+        for s in self.stems:  # reseta a linha de posição em todos os waveforms
+            if s.get("wave") is not None:
+                s["wave"].resetar_posicao()
         self.faixa_lbl.set("—")
 
     def _seek(self, seg: float):
@@ -516,6 +563,9 @@ class App(ctk.CTk):
             dur = p.duracao
             self.tempo_lbl.set(f"{fmt_tempo(pos)} / {fmt_tempo(dur) if dur > 0 else '--:--'}")
             self.wave.atualizar_posicao(pos)
+            for s in self.stems:  # cliques em qualquer waveform buscam tudo junto
+                if s.get("wave") is not None:
+                    s["wave"].atualizar_posicao(pos)
             if dur > 0 and pos >= dur - 0.05 and not p.tocando:
                 self.btn_play.configure(text="▶")
         self.after(100, self._tick_player)
@@ -538,15 +588,15 @@ class App(ctk.CTk):
             self.status_var.set(f"❌ Erro ao mixar: {e}")
             self._log("ERRO ao mixar: " + str(e))
 
-    def _preset(self, categoria: str):
-        """Mix de todos os stems EXCETO os da categoria pedida."""
-        incluidos = [s["caminho"] for s in self.stems if s["cat"] != categoria]
-        nomes = {"voz": "vocal", "bateria": "bateria", "baixo": "baixo"}
-        self._mixar_e_tocar(incluidos, f"MIX_sem_{nomes.get(categoria, categoria)}.wav")
-
-    def _mix_marcados(self):
-        incluidos = [s["caminho"] for s in self.stems if s["var"].get()]
-        self._mixar_e_tocar(incluidos, "MIX_personalizado.wav")
+    def _mix_remover_marcados(self):
+        """Mix de todos os stems NÃO marcados (marcados = removidos)."""
+        incluidos = [s["caminho"] for s in self.stems if not s["var"].get()]
+        removidos = [s["nome"] for s in self.stems if s["var"].get()]
+        if not incluidos:
+            self.status_var.set("⚠️ Todos os stems estão marcados para remover — nada para mixar.")
+            return
+        nome = "MIX_sem_" + "_".join(removidos[:2]) + ".wav" if len(removidos) <= 2 else "MIX_personalizado.wav"
+        self._mixar_e_tocar(incluidos, nome)
 
     def _mix_todos(self):
         incluidos = [s["caminho"] for s in self.stems]

@@ -197,3 +197,19 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [EM ANDAMENTO] Rebuild do exe com as mudanças acima, depois commit + push.
 [OK] Rebuild do exe concluído e testado (MP3 → 4 stems, sem download)
 [OK] Commit 6052372 enviado ao GitHub (push sucesso)
+
+✅ SESSÃO 8 — refinamentos UX (24/12/2026) — pedidas pelo usuário
+---------------------------------------------------------------------
+[OK] Barra de progresso mais grossa (height=30) — % não corta mais no topo
+[OK] Texto de volume em % ao lado do slider (atualiza em tempo real)
+[OK] BUG stems duplicados entre modelos resolvido com SUBPASTA POR MODELO:
+     <pasta do app>\stems\<nome da música>\<modelo de IA>\
+     (trocar modelo no combobox atualiza a pasta automaticamente;
+      escolha manual de pasta tem prioridade via flag _pasta_custom)
+[OK] Waveform estilo Audacity EM CADA STEM (carregado em thread de fundo);
+     stem marcado como removido mostra linha reta (sem ondulações)
+[OK] Botões simplificados: só "🔊 Mix completo (todos)" e "🗑️ Remover
+     selecionados" (marcado = remover). Presets antigos removidos.
+[OK] Clique em qualquer waveform de qualquer stem faz seek global
+[OK] Testes: py_compile, smoke_app, teste_e2e OK; exe rebuildado 11:48 e
+     testado headless (4 stems).

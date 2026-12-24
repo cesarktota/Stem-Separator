@@ -19,11 +19,12 @@ o melhor separador open-source disponível.
   - Seletor "Dispositivo: Automático / Somente CPU / GPU NVIDIA" no app
 - **Player completo** na barra inferior: ▶ tocar / ⏸ pausar / ⏹ parar,
   tempo atual / duração total e **seek clicando na forma de onda**
-- **Waveform estilo Audacity**: barras min/max por bloco, trecho já tocado em azul,
-  linha de posição laranja; clique ou arraste para navegar na música
-- **Mixes rápidos** (pós-separação, somados com numpy):
-  - 🎤 Remover apenas vocal · 🥁 Remover apenas bateria · 🎸 Remover apenas baixo
-  - 🎛️ Mix personalizado (checkboxes por stem) · 🔊 Mix completo
+- **Waveform estilo Audacity em cada stem**: barras min/max por bloco, trecho já
+  tocado em azul, linha de posição laranja; clicar em qualquer forma de onda
+  (de qualquer stem) navega a reprodução inteira para aquele ponto
+- **Dois botões de mix cobrem tudo**: 🔊 Mix completo (todos) e 🗑️ Remover
+  selecionados — marque os stems que quer remover (o waveform deles fica reto)
+- **Volume em %** ao lado do controle de volume
 - **Barra de progresso com % numérico** durante a separação (alimentada pelo
   progresso real do modelo)
 - **Executável único** (opcional): `build_exe.bat` gera `dist\StemSeparator.exe`
@@ -32,7 +33,7 @@ o melhor separador open-source disponível.
 - **Atalho na Área de Trabalho**: criado automaticamente pelo `instalar.bat`
   (ou manualmente com `python atalho.py`), com ícone próprio gerado em `icone.ico`
   (também aplicado à barra de título da janela)
-- Escolha da pasta de saída (padrão: pasta `stems/` ao lado do arquivo original)
+- Escolha da pasta de saída (padrão: `<pasta do app>\stems\<nome da música>\<modelo de IA>` — uma subpasta por modelo evita mistura de stems)
 - Os arquivos WAV separados ficam salvos — use-os em qualquer outro programa
 
 ## 🚀 Como usar

@@ -19,6 +19,7 @@ class WaveformArea(tk.Canvas):
         super().__init__(master, bg=bg, highlightthickness=0, **kw)
         self.on_seek = on_seek
         self.cor_tocado = cor_tocado
+        self._mudo = False
         self._mins = None
         self._maxs = None
         self._dur = 0.0
@@ -34,6 +35,7 @@ class WaveformArea(tk.Canvas):
         self._mins = self._maxs = None
         self._dur = 0.0
         self._idx_colorido = 0
+        self._mudo = False
         self._placeholder()
 
     def carregar(self, caminho: str):
@@ -44,12 +46,29 @@ class WaveformArea(tk.Canvas):
         except Exception:
             self.limpar()
             return
+        self.carregar_dados(mins, maxs, dur)
+
+    def carregar_dados(self, mins, maxs, dur):
+        """Desenha a waveform com picos já calculados (usado por threads)."""
         self._mins = mins
         self._maxs = maxs
         self._dur = dur
         self._idx_colorido = 0
+        self._mudo = False
         self.bind("<Configure>", self._on_resize_carregado)
         self._redesenhar()
+
+    def definir_mudo(self, mudo: bool):
+        """True = mostra linha reta (stem 'removido' do mix); False = waveform."""
+        if mudo == self._mudo:
+            return
+        self._mudo = mudo
+        if self._mins is not None:
+            self._redesenhar()
+
+    def resetar_posicao(self):
+        """Volta a cor das barras para o estado inicial (playback parado)."""
+        self.atualizar_posicao(0.0)
 
     def _on_resize_carregado(self, _event=None):
         if self._mins is not None:
@@ -108,14 +127,20 @@ class WaveformArea(tk.Canvas):
         self._barras = []
         w = max(self.winfo_width(), 10)
         h = max(self.winfo_height(), 10)
+        meio = h / 2.0
+        if self._mudo:
+            # stem removido do mix: linha reta fina, sem ondulações
+            self.create_line(0, meio, w, meio, fill="#3a3f4b", width=2)
+            self._idx_colorido = 0
+            self._linha_pos = None
+            return
         n = len(self._mins)
         bw = w / n
-        meio = h / 2.0
         escala = (h / 2.0 - 4)
         for i in range(n):
             lo = self._mins[i]
             hi = self._maxs[i]
-            if hi - lo < 0.004:  # garante uma Barra mínima visível
+            if hi - lo < 0.004:  # garante uma barra mínima visível
                 lo -= 0.002
                 hi += 0.002
             y1 = meio - hi * escala
