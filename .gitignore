@@ -12,3 +12,4 @@ __pycache__/
 pesos/*.th
 pesos/hub/checkpoints/*.th
 stems_teste/saida_*
+stems/
