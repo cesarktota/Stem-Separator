@@ -36,6 +36,11 @@ class Player:
         self._seek_base: float = 0.0
         self._t0: float | None = None
         self._pausado: bool = False
+        # Formato REAL do mixer (o Windows pode ignorar channels=1 e usar 2!
+        # Um buffer mono tocado num mixer estéreo vira 2x de velocidade.)
+        init = pygame.mixer.get_init()
+        self._mix_sr: int = init[0] if init else 44100
+        self._mix_ch: int = abs(init[2]) if init else 2
 
     # ---------------- estado ----------------
     @property
@@ -105,6 +110,31 @@ class Player:
                 pygame.mixer.set_num_channels(MAX_STEMS + 2)
         except Exception:
             pass
+        init = pygame.mixer.get_init()
+        if init:
+            self._mix_sr = init[0]
+            self._mix_ch = abs(init[2])
+
+    def _para_formato_mixer(self, pcm) -> bytes:
+        """Converte um array int16 MONO para o formato real do mixer.
+
+        Sem isso: buffer mono num mixer estéreo => SDL lê o dobro de
+        "frames" => música 2x mais rápida; e taxa diferente => dessinc."""
+        arr = np.asarray(pcm)
+        if self._mix_sr != self.sr and self.sr > 0:
+            n_out = int(round(len(arr) * self._mix_sr / float(self.sr)))
+            if n_out > 0:
+                x_old = np.arange(len(arr), dtype=np.float64)
+                x_new = np.linspace(0, max(len(arr) - 1, 1), n_out)
+                arr = np.interp(x_new, x_old, arr.astype(np.float64)).astype(np.int16)
+            else:
+                arr = arr[:0]
+        if self._mix_ch == 2:
+            out = np.empty(len(arr) * 2, dtype=np.int16)
+            out[0::2] = arr
+            out[1::2] = arr
+            return out.tobytes()
+        return arr.tobytes()
 
     # ---------------- controle ----------------
     def iniciar(self, start: float = 0.0):
@@ -123,7 +153,7 @@ class Player:
             if len(recorte) == 0:
                 continue
             try:
-                snd = pygame.mixer.Sound(buffer=recorte.tobytes())
+                snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(recorte))
                 snd.set_volume(self.volume)
                 snd.play(loops=0)
                 self._sons[i] = snd
@@ -202,7 +232,7 @@ class Player:
                 i0 = int(pos * self.sr)
                 pcm = self._amostras[indice]
                 if i0 < len(pcm):
-                    snd = pygame.mixer.Sound(buffer=pcm[i0:].tobytes())
+                    snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(pcm[i0:]))
                     snd.set_volume(self.volume)
                     snd.play(loops=0)
                     self._sons[indice] = snd

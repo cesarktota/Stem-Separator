@@ -239,3 +239,15 @@ PLANEJAMENTO — App Separador de Stems (Windows)
   e criam Sound(buffer=...) novo => seek REAL e religar no meio sincronizado.
 [TESTADO] pos-seek 3.0->3.05; religar no meio mantém posição; mute total OK.
 [OK] Exe rebuildado 13:05, headless OK (4 stems)
+
+🐛 SESSÃO 11 — FIX música acelerada 2x (24/12/2026)
+--------------------------------------------------------
+[DIAGNÓSTICO] pygame.mixer.init(channels=1) é IGNORADO no Windows: get_init()
+  retorna (44100, -16, 2) — mixer é ESTÉREO. Buffer mono int16 interpretado
+  como estéreo => SDL lê o dobro de "frames" => música 2X MAIS RÁPIDA e tudo
+  dessincroniza (inclusive religar stem). Confirmado empiricamente:
+  Sound(buffer=mono 4s) reportava get_length()==2.0.
+[FIX] player.py: novo método _para_formato_mixer() — converte o array mono
+  para o formato REAL do mixer (duplica canal p/ estéreo; interpola taxa se
+  diferente). Usado em iniciar() e alternar_stem(). Após fix: length 4.0 OK.
+[PENDENTE] Rebuild do exe + teste pelo usuário.
