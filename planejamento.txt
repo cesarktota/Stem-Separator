@@ -48,6 +48,17 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 [OK] MDX e MDX Extra removidos do combobox "Modelo de IA" em app.py
      (ficaram só HTDemucs e HTDemucs 6S, os dois com pesos embutidos)
 
+🌐 SESSÃO 6 — REPOSITÓRIO GITHUB (aguardando token do usuário)
+----------------------------------------------------------
+[OK] Repo git local criado (branch main), 2 commits:
+     - 6b74265 código fonte completo (22 arquivos)
+     - dfcd2c6 LICENSE (MIT) + aviso de direitos autorais no README
+[OK] .gitignore: exclui venvs, build/, dist/, __pycache__ e pesos/*.th (139 MB)
+[OK] baixar_pesos.py: script para quem clonar baixar os pesos oficiais
+[OK] Licenças verificadas: tudo permissiva (MIT/BSD/LGPL) — ok para público
+[ ] AGUARDANDO: usuário cria o repo cesarktota/Stem-Separator no GitHub e
+     fornece um token fine-grained (Contents: Read and write) para o push
+
 ✅ O QUE FOI FEITO (sessão 1)
 -----------------------------
 [OK] App GUI em português (CustomTkinter, tema escuro)
@@ -147,3 +158,40 @@ PLANEJAMENTO — App Separador de Stems (Windows)
 - PCs sem GPU / AMD: funcionam em CPU (mais lento); modelo "MDX" é o mais rápido em CPU
 - Possíveis próximos passos (não pedidos ainda): empacotar .exe com PyInstaller,
   separação em lote, mais presets (só voz, só bateria), tema claro/escuro
+✅ SESSÃO 6 — GITHUB (concluída em 24/12/2026)
+-----------------------------------------------
+[OK] Conta GitHub criada pelo usuário: cesarktota (email csquaglio@gmail.com)
+[OK] Repositório público criado: https://github.com/cesarktota/Stem-Separator
+     - Descrição definida, branch padrão: main
+[OK] LICENSE MIT adicionada (© 2026 Cesar Squaglio)
+[OK] PUSH REALIZADO COM SUCESSO (2 commits: código + LICENSE/README)
+     - git remote "origin" configurado localmente
+     - .gitignore exclui: venvs, build/, dist/, __pycache__, pesos/*.th
+     - baixar_pesos.py incluído para quem clonar o repo baixar os pesos
+[INFO] Token fine-grained do usuário (expira 2026-12-31) usado só para o
+     push; NÃO gravado em nenhum arquivo do repositório.
+[PENDENTE/OPCIONAL] Publicar o dist\StemSeparator.exe (~330 MB) como anexo
+     de uma GitHub Release (tag v1.0.0) — usuário pode pedir.
+
+📝 RELEASE v0.1 (decidido em 24/12/2026)
+------------------------------------------
+[DECISÃO] Usar v0.1 (não v1.0.0) — projeto inicial, precisa de refinamento.
+[PLANO] Usuário vai criar a release manualmente no GitHub:
+  - Repo → Releases → Create a new release
+  - Tag: v0.1 | Título: "Stem Separator v0.1"
+  - Descrição com features entregue ao usuário (ver conversa)
+  - Anexar dist\StemSeparator.exe (~330 MB)
+
+✅ SESSÃO 7 — ajustes pós-release (24/12/2026)
+------------------------------------------------
+[OK] Removido o nome do autor (Cesar Squaglio) do LICENSE e do README a pedido
+[OK] CONFIRMADO por teste real com o exe: WAV, FLAC e OGG separam normalmente
+     (4 stems cada). MP3 já validado antes. M4A/AAC/WMA exigem FFmpeg no sistema
+     (README atualizado para dizer isso com precisão).
+[OK] Pasta de saída padrão mudou: agora é <pasta do app>\stems\<nome do arquivo>
+     (nova função pasta_app()/pasta_saida_padrao() em app.py; no exe usa a pasta
+     do executável, não o %TEMP%). Usuário ainda pode escolher outra pasta.
+[INFO] Dúvida do release: "1ª execução pode baixar componentes" NÃO é verdade para
+     o exe — os pesos htdemucs + htdemucs_6s estão embutidos e o combobox só
+     oferece esses 2 modelos. Linha removida da descrição sugerida.
+[EM ANDAMENTO] Rebuild do exe com as mudanças acima, depois commit + push.

@@ -74,8 +74,8 @@ o melhor separador open-source disponível.
     para `%USERPROFILE%\.cache\torch` na 1ª uso), mas falham em PCs sem conexão.
   - Cada abertura descompacta para `%TEMP%` (alguns segundos na 1ª vez).
   - Para gerar outro: `build_exe.bat` (reproduz o build a partir da pasta `pesos/`).
-- Formatos aceitos: MP3, WAV, FLAC, OGG, M4A, AAC, WMA (qualquer formato que o
-  FFmpeg/torchaudio consiga decodificar).
+- Formatos testados e funcionando: **MP3, WAV, FLAC, OGG** (decodificação nativa,
+  sem precisar de nada instalado). M4A/AAC/WMA só funcionam se houver FFmpeg no sistema.
 - **Backing vocal × vocal principal**: os modelos do Demucs separam por categoria
   (vocals, drums, bass, other/guitar/piano) — nenhum isola backing vocal do vocal
   principal. Isso exigiria modelos especializados de terceiros (ex.: UVR/BS-RoFormer),
@@ -112,5 +112,5 @@ conteúdo com licença livre, ou uso pessoal onde a lei permitir).
 
 ## 📄 Licença
 
-[Código sob MIT License](LICENSE) © 2026 Cesar Squaglio. Os modelos de IA do Demucs
+[Código sob MIT License](LICENSE). Os modelos de IA do Demucs
 são distribuídos pela Meta sob a licença MIT do projeto Demucs.

@@ -64,6 +64,19 @@ def dir_base():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def pasta_app():
+    """Pasta onde o app/exe está instalado (para a pasta 'stems' de saída)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def pasta_saida_padrao(caminho_entrada):
+    """stems/<nome do arquivo original> dentro da pasta do próprio app."""
+    nome = os.path.splitext(os.path.basename(caminho_entrada))[0]
+    return os.path.join(pasta_app(), "stems", nome)
+
+
 def configurar_pesos_embutidos():
     """Aponta o cache do torch.hub para a pasta 'pesos/' embutida no app.
 
@@ -285,7 +298,7 @@ class App(ctk.CTk):
         path = filedialog.askopenfilename(title="Escolha o arquivo de áudio", filetypes=FORMATOS_SUPORTADOS)
         if path:
             self.arquivo_entrada.set(path)
-            self.pasta_saida.set(os.path.join(os.path.dirname(path), "stems"))
+            self.pasta_saida.set(pasta_saida_padrao(path))
 
     def _escolher_pasta(self):
         from tkinter import filedialog
@@ -362,7 +375,7 @@ class App(ctk.CTk):
 
         saida = self.pasta_saida.get().strip()
         if not saida:
-            saida = os.path.join(os.path.dirname(entrada), "stems")
+            saida = pasta_saida_padrao(entrada)
         os.makedirs(saida, exist_ok=True)
         self.pasta_saida.set(saida)
 
