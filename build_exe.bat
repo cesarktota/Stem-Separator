@@ -35,7 +35,7 @@ echo Compilando com PyInstaller (pode levar alguns minutos)...
     --name "StemSeparator" --icon icone.ico --add-data "icone.ico;." --add-data "pesos;pesos" ^
     --collect-all customtkinter --collect-all pygame --collect-all demucs ^
     --collect-all torchaudio --collect-all dora_search --collect-all julius ^
-    --collect-all openunmix --collect-all einops ^
+    --collect-all openunmix --collect-all einops --collect-all soundfile ^
     --hidden-import numpy.core.multiarray --hidden-import numpy._core ^
     --collect-submodules numpy app.py
 if errorlevel 1 (

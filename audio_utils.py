@@ -119,6 +119,112 @@ def picos_do_mix(caminhos: list, n_colunas: int = 800):
     return mins, maxs, dur
 
 
+def ler_audio_mono(caminho: str):
+    """Lê qualquer formato suportado (WAV, MP3, FLAC, OGG) como mono.
+
+    Retorna (float32 em [-1,1], sample_rate). Usa o módulo wave para WAV
+    (nativo) e torchaudio (já embutido no app) para os demais."""
+    ext = os.path.splitext(caminho)[1].lower()
+    if ext == ".wav":
+        dados, sr, _dur = ler_wav_mono(caminho)
+        return dados, sr
+    # MP3/FLAC/OGG: soundfile (libsndfile 1.2+) lê tudo nativamente;
+    # fallback para torchaudio caso soe não esteja disponível.
+    try:
+        import soundfile as sf
+        dados, sr = sf.read(caminho, dtype="float32", always_2d=True)
+        mono = dados.mean(axis=1)
+        return mono.astype(np.float32), int(sr)
+    except Exception:
+        pass
+    import torchaudio
+    wav, sr = torchaudio.load(caminho)
+    if wav.ndim == 2:
+        wav = wav.mean(dim=0, keepdim=True)
+    return wav.squeeze(0).numpy().astype(np.float32), int(sr)
+
+
+def estimar_bpm(caminho: str, bpm_min: int = 50, bpm_max: int = 220):
+    """Estima o BPM de uma música analisando o áudio (não metadados).
+
+    Técnica 100% numpy (sem dependências novas):
+      1. Envelope de "onsets" via fluxo espectral (STFT com FFT própria)
+      2. Autocorrelação do envelope nos lags correspondentes a BPM
+    Retorna o BPM inteiro estimado, ou 0 se não conseguiu analisar.
+    """
+    try:
+        dados, sr = ler_audio_mono(caminho)
+    except Exception:
+        return 0
+    if len(dados) < sr * 2:  # precisa de pelo menos 2s
+        return 0
+    dados = dados.astype(np.float32)
+    # reduz para ~11 kHz para acelerar (BPM não precisa de agudos)
+    decimacao = max(1, int(round(sr / 11025.0)))
+    if decimacao > 1:
+        dados = dados[::decimacao]
+        sr = max(1, int(round(sr / decimacao)))
+    # --- envelope de onsets: fluxo espectral ---
+    tam_j = 2048
+    salto = 512
+    n_j = (len(dados) - tam_j) // salto
+    if n_j < 8:
+        return 0
+    moldura = np.lib.stride_tricks.as_strided(
+        dados, shape=(n_j, tam_j),
+        strides=(dados.strides[0] * salto, dados.strides[0])).copy()
+    janela = np.hanning(tam_j).astype(np.float32)
+    espectro = np.abs(np.fft.rfft(moldura * janela, axis=1))
+    fluxo = np.maximum(np.diff(espectro, axis=0), 0.0).sum(axis=1)
+    if fluxo.max() <= 0:
+        return 0
+    fluxo -= fluxo.mean()
+    # --- autocorrelação nos lags de BPM ---
+    fps = sr / float(salto)  # envelopes por segundo
+    n = len(fluxo)
+    max_lag = int(fps * 60.0 / bpm_min)
+    min_lag = int(fps * 60.0 / bpm_max)
+    if max_lag >= n or min_lag < 1:
+        return 0
+    fluxo_norm = fluxo - fluxo.mean()
+    # FFT para autocorrelação rápida
+    ac = np.fft.irfft(np.abs(np.fft.rfft(fluxo_norm, n=2 * n)) ** 2)[:n]
+    ac[0] = 0.0
+    ac_max = ac.max()
+    if ac_max <= 0:
+        return 0
+    ac /= ac_max
+
+    def ac_frac(pos):
+        """Amostra a autocorrelação em posição fracionária (interp. linear) —
+        evita erro de arredondamento quando lags de BPMs vizinhos caem
+        no mesmo índice inteiro."""
+        i = int(pos)
+        if i < 0 or i + 1 >= n:
+            return 0.0
+        f = pos - i
+        return ac[i] * (1 - f) + ac[i + 1] * f
+
+    melhores = []
+    for bpm in range(bpm_min, bpm_max + 1):
+        lag = fps * 60.0 / bpm
+        if lag < 1:
+            continue
+        # soma a correlação no lag do BPM e seus harmônicos (2x, 3x)
+        score = 0.0
+        for mult in (1, 2, 3, 4):
+            pos = lag * mult
+            if pos < n - 1:
+                score += ac_frac(pos) / mult
+        # leve preferência por BPMs "musicalmente comuns" (80-160) p/ desempatar
+        score += 0.02 if 80 <= bpm <= 160 else 0.0
+        melhores.append((score, bpm))
+    if not melhores:
+        return 0
+    melhores.sort(key=lambda x: (-x[0],))
+    return int(melhores[0][1])
+
+
 def classificar_stem(nome: str) -> str:
     """
     Classifica o nome de um stem em uma categoria reconhecida.

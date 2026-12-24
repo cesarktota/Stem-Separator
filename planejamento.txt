@@ -268,3 +268,20 @@ PLANEJAMENTO — App Separador de Stems (Windows)
      Aguardando decisão do usuário se quer no app (peso extra no exe).
 [?] Prints no README: usuário vai fazer upload das imagens no repo (pasta
      /docs ou imagens soltas) e referenciar com ![...](caminho).
+
+✨ SESSÃO 13 — deteccao de BPM (24/12/2026)
+-----------------------------------------------
+[OK] audio_utils.estimar_bpm(): 100% numpy, SEM dependencias novas de DSP:
+     envelope de onsets (fluxo espectral via FFT propria) + autocorrelacao
+     FFT nos lags de BPM, com interp. linear de lag fracionario (evita erro
+     de arredondamento) e soma de harmônicos. ~0.02s por musica.
+[OK] audio_utils.ler_audio_mono(): le MP3/FLAC/OGG via soundfile (libsndfile
+     1.2+ suporta MP3 nativamente; torchaudio.load exige torchcodec e falha).
+     soundfile adicionado a requirements.txt e --collect-all no build.
+[OK] UI: label azul "BPM: ≈ N" ao lado de "Arquivo de entrada"; calcula em
+     thread de fundo ao escolher arquivo.
+[TESTADO] clicks sinteticos: 60->60, 90->90, 120->120, 128->129, 140->140.
+     174->86 (ambiguidade de oitava: metade — aceitável, musicalmente ok).
+     Musicas reais: dois mp3 do usuario deram 62 e 123 (mesma familia).
+[OK] Exe rebuildado 16:26; headless confirmou BPM dentro do exe (129).
+[?] Prints no README: aguardando upload das imagens pelo usuario.

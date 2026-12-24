@@ -135,6 +135,7 @@ class App(ctk.CTk):
         self.status_var = ctk.StringVar(value="Pronto. Selecione um arquivo de áudio.")
         self.tempo_lbl = ctk.StringVar(value="00:00 / 00:00")
         self.faixa_lbl = ctk.StringVar(value="—")
+        self.bpm_var = ctk.StringVar(value="BPM: —")
 
         # stems carregados: lista de dicts {nome, caminho, var_incluir, cat}
         self.stems: list[dict] = []
@@ -176,7 +177,10 @@ class App(ctk.CTk):
         painel_esq.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(painel_esq, text="Arquivo de entrada", font=ctk.CTkFont(weight="bold")).grid(
-            row=0, column=0, columnspan=3, padx=14, pady=(14, 2), sticky="w")
+            row=0, column=0, padx=14, pady=(14, 2), sticky="w")
+        ctk.CTkLabel(painel_esq, textvariable=self.bpm_var, text_color="#4a9eff",
+                     font=ctk.CTkFont(weight="bold")).grid(
+            row=0, column=2, padx=14, pady=(14, 2), sticky="e")
         ctk.CTkEntry(painel_esq, textvariable=self.arquivo_entrada).grid(
             row=1, column=0, padx=(14, 8), pady=4, sticky="ew")
         ctk.CTkButton(painel_esq, text="Procurar…", width=100, command=self._escolher_arquivo).grid(
@@ -302,6 +306,19 @@ class App(ctk.CTk):
             self.arquivo_entrada.set(path)
             self._pasta_custom = False
             self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
+            self.bpm_var.set("BPM: analisando…")
+            threading.Thread(target=self._calcular_bpm, args=(path,), daemon=True).start()
+
+    def _calcular_bpm(self, caminho: str):
+        """Roda em thread de fundo: estima o BPM do arquivo de entrada."""
+        try:
+            bpm = audio_utils.estimar_bpm(caminho)
+        except Exception:
+            bpm = 0
+        if bpm:
+            self.after(0, lambda: self.bpm_var.set(f"BPM: ≈ {bpm}"))
+        else:
+            self.after(0, lambda: self.bpm_var.set("BPM: —"))
 
     def _escolher_pasta(self):
         from tkinter import filedialog
@@ -627,6 +644,10 @@ def _teste_headless(argv):
         demucs.separate.main(args)
         wavs = [f for r, _, fs in os.walk(saida) for f in fs if f.lower().endswith(".wav")]
         linhas.append("OK: %d stems gerados: %s" % (len(wavs), sorted(wavs)))
+        try:
+            linhas.append("BPM entrada: %d" % audio_utils.estimar_bpm(entrada))
+        except Exception as e:
+            linhas.append("BPM ERRO: %s" % e)
     except Exception as e:
         linhas.append("ERRO: %s: %s" % (type(e).__name__, e))
         linhas.append(traceback.format_exc())

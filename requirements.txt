@@ -4,4 +4,4 @@ demucs
 torch
 torchaudio
 numpy
-pillow
+pillowsoundfile
