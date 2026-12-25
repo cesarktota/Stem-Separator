@@ -88,6 +88,16 @@ o melhor separador open-source disponível.
   não disponíveis no pacote Demucs. O modelo **htdemucs_6s** é a opção mais completa.
 - Todos os stems e mixes ficam em WAV na pasta de saída.
 
+## ⚠️ Aviso antivírus (falsos positivos)
+
+Executáveis compilados com PyInstaller (especialmente comprimidos com UPX) podem ser
+apontados como ameaça por alguns antivírus — é um **falso positivo conhecido e comum**
+esse tipo de build, não um problema com o app. O código-fonte está 100% disponível
+neste repositório para auditoria, e o `build_exe.bat` permite gerar o executável
+você mesmo a partir do código. Se o seu antivírus bloquear o `StemSeparator.exe`,
+o suspeito é o empacotamento — você pode excluí-lo nas configurações do antivírus
+ou compilar o exe por conta própria.
+
 ## 🗂️ Estrutura do código
 
 | Arquivo | Responsabilidade |
