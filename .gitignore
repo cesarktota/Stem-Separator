@@ -14,3 +14,4 @@ pesos/hub/checkpoints/*.th
 stems_teste/saida_*
 stems/
 _upx/
+player.py.bak_antes_mix
