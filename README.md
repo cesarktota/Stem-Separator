@@ -32,7 +32,7 @@ o melhor separador open-source disponível.
 - **Barra de progresso com % numérico** durante a separação (alimentada pelo
   progresso real do modelo)
 - **Executável único** (opcional): `build_exe.bat` gera `dist\StemSeparator.exe`
-  (~300 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
+  (~281 MB, PyTorch **sem CUDA**) que roda em qualquer Windows 10/11 — sem GPU,
   com GPU AMD ou NVIDIA — sem precisar instalar Python
 - **Atalho na Área de Trabalho**: criado automaticamente pelo `instalar.bat`
   (ou manualmente com `python atalho.py`), com ícone próprio gerado em `icone.ico`
@@ -69,7 +69,7 @@ o melhor separador open-source disponível.
   no Windows; nesses PCs a separação roda em **CPU**. A separação em CPU pode levar
   de alguns segundos a vários minutos por música, conforme o hardware. Os modelos
   oferecidos no app (HTDemucs e HTDemucs 6S) têm os pesos embutidos no executável.
-- **Executável único (`StemSeparator.exe`, ~328 MB)**: foi compilado **sem CUDA** de
+- **Executável único (`StemSeparator.exe`, ~281 MB)**: foi compilado **sem CUDA** de
   propósito para caber em qualquer PC. Características:
   - Usa CPU mesmo em PCs com GPU NVIDIA (mais lento que a versão `.venv` + CUDA).
   - **Os pesos dos modelos HTDemucs e HTDemucs 6S vão embutidos no exe** (pasta
