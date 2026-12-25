@@ -362,3 +362,19 @@ exe MENOR (prioridade máxima), mantendo executável único.
      1837/1845 px (~100% da largura).
 [OK] Testado: test_ui_fixes.py => UI_FIXES_OK (5/5); smoke SMOKE_OK;
      exe rebuildado 21:12 (302 MB), headless OK (4 stems, BPM 129).
+
+🔧 SESSÃO 15c — correções pós-teste (24/12/2026)
+---------------------------------------------------
+[OK] % com "quadrado cinza" ao redor: CTkLabel NAO tem transparência real
+     (fg_color="transparent" vira a cor da trilha da barra). FIX: o % agora
+     é desenhado como texto DIRETO no canvas interno da progressbar
+     (create_text no progresso._canvas, re-centrado via <Configure>).
+     Sem nenhum retângulo de fundo. Teste: itemcget text='50%' OK.
+[OK] BUG: desmarcar e remarcar um stem não religava o som. Causa raiz:
+     em player.alternar_stem(), o código chamava _vol_efetivo(i) — variável
+     'i' NÃO EXISTE nesse escopo (só existe em iniciar()) => NameError a cada
+     re-ativação, engolido pelo try/except silencioso => som nunca religava.
+     FIX: _vol_efetivo(indice). Teste de regressão (_teste_ui/test_remarcar.py):
+     3 ciclos desmarcar/remarcar => busy False->True em todos. REMARK_REGRAO_OK.
+[OK] Exe rebuildado 22:08 (302 MB), headless OK (4 stems, BPM 129).
+[OK] Commit + push.

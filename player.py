@@ -236,7 +236,7 @@ class Player:
                 pcm = self._amostras[indice]
                 if i0 < len(pcm):
                     snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(pcm[i0:]))
-                    snd.set_volume(self._vol_efetivo(i))
+                    snd.set_volume(self._vol_efetivo(indice))  # BUG FIX: era (i), variavel inexistente -> NameError engolido pelo try/except
                     snd.play(loops=0)
                     self._sons[indice] = snd
             except Exception:

@@ -187,12 +187,25 @@ class App(ctk.CTk):
         self.progresso = ctk.CTkProgressBar(prog_row, height=26, progress_color="#3B8ED0")
         self.progresso.set(0)
         self.progresso.grid(row=0, column=0, sticky="ew")
-        # lbl_pct é filho da PRÓPRIA barra e centrado nela (não no prog_row,
-        # que inclui o status embaixo — isso fazia o % "vazar" para baixo).
-        self.lbl_pct = ctk.CTkLabel(self.progresso, text="", fg_color="transparent",
-                                     text_color=("#101114", "#ffffff"),
-                                     font=ctk.CTkFont(size=13, weight="bold"))
-        self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
+        # % centralizado na barra: um CTkLabel sempre desenha um retângulo de
+        # fundo (o "transparent" vira a cor cinza da trilha). Então desenhamos
+        # o texto DIRETO no canvas interno da barra — sem nenhum fundo.
+        self._pct_id = None
+        self.lbl_pct = None
+        try:
+            self._pct_canvas = self.progresso._canvas
+            self._pct_font = ctk.CTkFont(size=14, weight="bold")
+            self._pct_id = self._pct_canvas.create_text(
+                0, 0, text="", fill="#ffffff", font=self._pct_font, tags=("pct_text",))
+            self._pct_canvas.bind("<Configure>", self._centralizar_pct, add="+")
+        except Exception:
+            self._pct_id = None
+        if self._pct_id is None:
+            # fallback: label transparente sobre a barra
+            self.lbl_pct = ctk.CTkLabel(self.progresso, text="", fg_color="transparent",
+                                         text_color=("#101114", "#ffffff"),
+                                         font=ctk.CTkFont(size=13, weight="bold"))
+            self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
         self.lbl_status = ctk.CTkLabel(prog_row, textvariable=self.status_var,
                                         text_color="gray", font=ctk.CTkFont(size=11))
         self.lbl_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
@@ -449,10 +462,30 @@ class App(ctk.CTk):
         if "erro" in msg.lower() or "error" in msg.lower() or "traceback" in msg.lower():
             self.after(0, lambda: self.status_var.set(f"❌ {msg[:180]}"))
 
+    def _centralizar_pct(self, event=None):
+        """Mantém o texto do % centrado na barra quando ela redimensiona."""
+        if self._pct_id is None:
+            return
+        try:
+            c = self.progresso._canvas
+            w = max(c.winfo_width(), 1)
+            h = max(c.winfo_height(), 1)
+            c.coords(self._pct_id, w // 2, h // 2)
+        except Exception:
+            pass
+
     def _set_progresso(self, frac: float):
         frac = max(0.0, min(1.0, frac))
         self.progresso.set(frac)
-        self.lbl_pct.configure(text=f"{frac * 100:.0f}%")
+        txt = f"{frac * 100:.0f}%"
+        if self._pct_id is not None:
+            try:
+                self.progresso._canvas.itemconfigure(self._pct_id, text=txt)
+                self._centralizar_pct()
+            except Exception:
+                pass
+        elif self.lbl_pct is not None:
+            self.lbl_pct.configure(text=txt)
 
     def _aplicar_icone_janela(self):
         """Aplica o ícone gerado (icone.ico) à janela/barra de título."""

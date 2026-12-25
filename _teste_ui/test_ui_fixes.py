@@ -51,12 +51,15 @@ def main():
             check("botão Configurações encontrado", False)
         a._trocar_tema("Escuro")
 
-        # --- Fix 2: % centrado na barra (lbl_pct filho da progressbar) ---
-        check("lbl_pct é filho da progressbar", a.lbl_pct.master is a.progresso,
-              f"master={a.lbl_pct.master.__class__.__name__}")
+        # --- Fix 2: % desenhado direto no canvas da barra (sem fundo) ---
+        check("% via canvas interno", a._pct_id is not None,
+              f"_pct_id={a._pct_id}")
         a._set_progresso(0.5)
         a.update_idletasks()
         check("progresso seta 0.5", abs(a.progresso.get() - 0.5) < 1e-6)
+        if a._pct_id is not None:
+            txt = a.progresso._canvas.itemcget(a._pct_id, "text")
+            check("texto % no canvas", txt == "50%", f"text={txt!r}")
 
         # --- Fix 3: linhas de stem ocupam a largura total ---
         a._limpar_stems()
