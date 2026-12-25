@@ -30,6 +30,29 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Baixando UPX (compressor de DLLs/exe)...
+if not exist _upx\upx.exe (
+    mkdir _upx 2>nul
+    curl -sL -o _upx\upx.zip https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-win64.zip
+    if errorlevel 1 (
+        echo [AVISO] Falha ao baixar UPX; build sem compressao UPX.
+    ) else (
+        tar -xf _upx\upx.zip -C _upx --strip-components=1 upx-4.2.4-win64/upx.exe 2>nul
+        if errorlevel 1 unzip -o -q _upx\upx.zip -d _upx 2>nul
+    )
+)
+set UPXDIR=
+if exist _upx\upx.exe (
+    rem Comprime APENAS torch_cpu.dll manualmente (UPX do PyInstaller quebra
+    rem o carregamento das DLLs do torch no exe - testado).
+    if not exist _upx\torch_cpu_packed.dll (
+        _upx\upx.exe --best -o _upx\torch_cpu_packed.dll .venv_cpu\Lib\site-packages\torch\lib\torch_cpu.dll
+    )
+    if exist _upx\torch_cpu_packed.dll (
+        copy /y _upx\torch_cpu_packed.dll .venv_cpu\Lib\site-packages\torch\lib\torch_cpu.dll >nul
+    )
+)
+
 echo Compilando com PyInstaller (pode levar alguns minutos)...
 .venv_cpu\Scripts\pyinstaller.exe --noconfirm --onefile --windowed ^
     --name "StemSeparator" --icon icone.ico --add-data "icone.ico;." --add-data "pesos;pesos" ^

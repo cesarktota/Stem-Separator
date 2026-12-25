@@ -378,3 +378,22 @@ exe MENOR (prioridade máxima), mantendo executável único.
      3 ciclos desmarcar/remarcar => busy False->True em todos. REMARK_REGRAO_OK.
 [OK] Exe rebuildado 22:08 (302 MB), headless OK (4 stems, BPM 129).
 [OK] Commit + push.
+
+🔧 SESSÃO 15d — redução do tamanho do exe via UPX (24/12/2026)
+--------------------------------------------------------------------
+[?] Usuário perguntou se dá para reduzir o exe mantendo arquivo único.
+[OK] Testado: --upx-dir do PyInstaller QUEBRA o exe (torch_cpu.dll packed
+     não carrega => ImportError "_C"). Descartado.
+[OK] Solução: UPX 4.2.4 manual, comprimindo SÓ torch_cpu.dll
+     (304 MB -> 68 MB, ratio 22,5%). build_exe.bat faz isso sozinho
+     (baixa UPX, cacheia em _upx\torch_cpu_packed.dll, substitui no venv
+     de build antes do PyInstaller; uv pip re-instala torch a cada build,
+     então o processo é re-executável).
+[OK] EXE: 302 MB -> 281 MB (-21 MB, -7%). Testado no exe final:
+     headless 4 stems OK, BPM 129 OK; GUI abre OK.
+[!] Piso próximo do limite: torch CPU-only + pesos embutidos (~139 MB,
+     já fp16) + tkinter/pygame. Reduções extras seriam marginais.
+[!] Risco: UPX pode gerar falsos positivos em antivírus — reversível
+     removendo o bloco UPX do build_exe.bat.
+[OK] .gitignore: _upx/ adicionado.
+[>] Commit + push
