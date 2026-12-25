@@ -164,11 +164,15 @@ class App(ctk.CTk):
             row=0, column=0, padx=(16, 10), pady=8, sticky="w")
         ctk.CTkButton(menu_bar, text="📂  Abrir música",
                       command=self._escolher_arquivo).grid(row=0, column=1, padx=4, pady=8)
+        # text_color explícito (claro/escuro): o tema padrão usa texto branco
+        # fixo, que fica ilegível em botões transparentes no modo claro.
         ctk.CTkButton(menu_bar, text="⚙️  Configurações", fg_color="transparent",
-                      border_width=1, command=self._abrir_configuracoes).grid(
+                      border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
+                      command=self._abrir_configuracoes).grid(
             row=0, column=2, padx=4, pady=8)
         ctk.CTkButton(menu_bar, text="❓  Ajuda", fg_color="transparent",
-                      border_width=1, command=self._abrir_ajuda).grid(
+                      border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
+                      command=self._abrir_ajuda).grid(
             row=0, column=3, padx=4, pady=8)
         self.bpm_lbl = ctk.CTkLabel(menu_bar, textvariable=self.bpm_var,
                                      text_color="#4a9eff", font=ctk.CTkFont(weight="bold"))
@@ -183,7 +187,9 @@ class App(ctk.CTk):
         self.progresso = ctk.CTkProgressBar(prog_row, height=26, progress_color="#3B8ED0")
         self.progresso.set(0)
         self.progresso.grid(row=0, column=0, sticky="ew")
-        self.lbl_pct = ctk.CTkLabel(prog_row, text="", fg_color="transparent",
+        # lbl_pct é filho da PRÓPRIA barra e centrado nela (não no prog_row,
+        # que inclui o status embaixo — isso fazia o % "vazar" para baixo).
+        self.lbl_pct = ctk.CTkLabel(self.progresso, text="", fg_color="transparent",
                                      text_color=("#101114", "#ffffff"),
                                      font=ctk.CTkFont(size=13, weight="bold"))
         self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
@@ -211,6 +217,9 @@ class App(ctk.CTk):
 
         self.frame_stems = ctk.CTkScrollableFrame(principal)
         self.frame_stems.grid(row=1, column=0, sticky="nsew", padx=10, pady=(2, 10))
+        # Coluna com peso 1: faz cada linha de stem ocupar a largura TOTAL
+        # (sem isso, o grid fica com a largura natural do conteúdo ~1/3 da tela).
+        self.frame_stems.grid_columnconfigure(0, weight=1)
 
         # --- Barra inferior: player completo ---
         player_bar = ctk.CTkFrame(self)
@@ -338,7 +347,8 @@ class App(ctk.CTk):
         ctk.CTkButton(linha_p, text="Procurar…", width=90,
                       command=self._escolher_pasta).grid(row=0, column=1)
         ctk.CTkButton(linha_p, text="Usar padrão", width=90, fg_color="transparent",
-                      border_width=1, command=self._usar_pasta_padrao).grid(
+                      border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
+                      command=self._usar_pasta_padrao).grid(
             row=0, column=2, padx=(6, 0))
 
         # --- Tema ---

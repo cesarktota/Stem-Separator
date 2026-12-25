@@ -345,3 +345,20 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [OK] README.md atualizado (novo fluxo: separação automática, volume por
      stem, tema, configurações; tamanho do exe ~300 MB).
 [>] Commit + push
+
+🔧 SESSÃO 15b — correções visuais pós-teste do usuário (24/12/2026)
+---------------------------------------------------------------------
+[OK] TEMA CLARO COM TEXTO BRANCO (ilegível): causa = tema "blue" do CTk usa
+     text_color fixo branco (#DCE4EE) nos botões, mesmo em modo claro.
+     FIX: botões transparentes (⚙️ Configurações, ❓ Ajuda, Usar padrão)
+     agora recebem text_color=("#1a1a1a", "#DCE4EE") — tupla claro/escuro
+     nativa do CTk, resolvida automaticamente por modo.
+[OK] % VAZANDO DA BARRA: lbl_pct estava placeado no prog_row (que inclui o
+     status embaixo), então o centro ficava abaixo da barra. FIX: lbl_pct
+     agora é filho da PRÓPRIA progressbar e centrado nela.
+[OK] STEMS NÃO OCUPAVAM A LARGURA: faltava grid_columnconfigure(0, weight=1)
+     no CTkScrollableFrame (frame_stems) — sem peso, o grid ficava com a
+     largura natural do conteúdo. FIX aplicado; teste mede linhas em
+     1837/1845 px (~100% da largura).
+[OK] Testado: test_ui_fixes.py => UI_FIXES_OK (5/5); smoke SMOKE_OK;
+     exe rebuildado 21:12 (302 MB), headless OK (4 stems, BPM 129).
