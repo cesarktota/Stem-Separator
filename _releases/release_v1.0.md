@@ -19,6 +19,6 @@ O **Stem Separator** chegou à versão 1.0: um aplicativo completo em português
 ## 🙏 Créditos
 
 Feito com auxílio de IA — orquestrado no [LM Studio Bionic](https://lmstudio.ai) com o modelo **Qwen4 35B A3B**.
-Sepação de áudio por [Demucs](https://github.com/facebookresearch/demucs) (Meta, MIT). Interface com [customtkinter](https://github.com/TomSchimansky/CustomTkinter) e áudio com [pygame](https://www.pygame.org).
+Separação de áudio por [Demucs](https://github.com/facebookresearch/demucs) (Meta, MIT). Interface com [customtkinter](https://github.com/TomSchimansky/CustomTkinter) e áudio com [pygame](https://www.pygame.org).
 
 **⬇️ Download:** baixe `StemSeparator.exe` abaixo e execute. Não precisa instalar mais nada.
