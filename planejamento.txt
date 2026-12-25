@@ -437,3 +437,7 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [>] PASSO: rebuild do exe + teste headless + commit/push
 [OK] Exe rebuildado 01:43 (~281 MB), headless OK (4 stems, BPM 129), GUI OK.
 [OK] Commit + push.
+
+=== v1.0 ===
+[OK] Decidido lancamento v1.0 (estavel para uso diario). Creditos de IA no README ja presentes.
+[OK] README: tamanho do exe corrigido (~281 MB). Notas de release em _releases/release_v1.0.md.
