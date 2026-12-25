@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Regressão: desmarcar/remarcar stem durante reprodução deve manter o som tocando.
-Bug corrigido: alternar_stem usava _vol_efetivo(i) com variável inexistente,
-NameError engolido pelo try/except => stem nunca religava."""
+
+Na arquitetura de sessão 15e (mix único), alternar_stem só registra estado e
+o app chama recarregar_mix() (coalescido) para aplicar ao vivo. Este teste
+simula esse fluxo chamando recarregar_mix() após cada alternar_stem()."""
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pygame
@@ -18,9 +20,11 @@ time.sleep(0.8)
 falhas = 0
 for ciclo in range(3):
     p.alternar_stem(0, False)
+    p.recarregar_mix()
     time.sleep(0.4)
     b1 = pygame.mixer.get_busy()
     p.alternar_stem(0, True)
+    p.recarregar_mix()
     time.sleep(0.4)
     b2 = pygame.mixer.get_busy()
     ok = (not b1) and b2

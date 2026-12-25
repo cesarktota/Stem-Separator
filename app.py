@@ -143,6 +143,9 @@ class App(ctk.CTk):
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
+        # Coalescer de rebuild do mix único: várias mudanças de checkbox/volume
+        # em sequência geram no máx. 1 reconstrução de buffer a cada ~100ms.
+        self._rebuild_pendente = False
 
         self._montar_ui()
         self._aplicar_icone_janela()
@@ -333,6 +336,23 @@ class App(ctk.CTk):
         """Volume individual de um stem (slider da linha), ao vivo."""
         if self.player:
             self.player.set_volume_stem(i, v)
+            self._agendar_rebuild_mix()
+
+    def _agendar_rebuild_mix(self):
+        """Coalesce: no máx. 1 reconstrução do buffer único a cada ~100ms,
+        não importa quantas mudanças (checkbox/volume) ocorram."""
+        if self._rebuild_pendente:
+            return
+        self._rebuild_pendente = True
+        self.after(100, self._fazer_rebuild_mix)
+
+    def _fazer_rebuild_mix(self):
+        self._rebuild_pendente = False
+        if self.player:
+            try:
+                self.player.recarregar_mix()
+            except Exception:
+                pass
 
     # ---------------- configurações e ajuda ----------------
     def _abrir_configuracoes(self):
@@ -462,6 +482,17 @@ class App(ctk.CTk):
         if "erro" in msg.lower() or "error" in msg.lower() or "traceback" in msg.lower():
             self.after(0, lambda: self.status_var.set(f"❌ {msg[:180]}"))
 
+    def _nome_arquivo_barra(self) -> str:
+        """Nome do arquivo aberto, para exibir no lugar de '100%' quando a
+        barra completa. Truncado no meio se for muito longo."""
+        p = self.arquivo_entrada.get().strip()
+        if not p:
+            return "100%"
+        nome = os.path.basename(p)
+        if len(nome) > 80:
+            nome = nome[:38] + "…" + nome[-38:]
+        return nome
+
     def _centralizar_pct(self, event=None):
         """Mantém o texto do % centrado na barra quando ela redimensiona."""
         if self._pct_id is None:
@@ -477,7 +508,10 @@ class App(ctk.CTk):
     def _set_progresso(self, frac: float):
         frac = max(0.0, min(1.0, frac))
         self.progresso.set(frac)
-        txt = f"{frac * 100:.0f}%"
+        if frac >= 1.0:
+            txt = self._nome_arquivo_barra()
+        else:
+            txt = f"{frac * 100:.0f}%"
         if self._pct_id is not None:
             try:
                 self.progresso._canvas.itemconfigure(self._pct_id, text=txt)
@@ -540,7 +574,7 @@ class App(ctk.CTk):
                 self._log("AVISO: 'GPU NVIDIA' pedido mas não há CUDA — usando CPU.")
                 disp = "Somente CPU"
 
-        self.progresso.set(0)
+        self._set_progresso(0.0)
         self.status_var.set("Carregando música e preparando separação…")
         self._limpar_stems()
 
@@ -576,7 +610,7 @@ class App(ctk.CTk):
             self.after(0, self._separacao_erro, str(e))
 
     def _separacao_ok(self, stems, pasta):
-        self.progresso.set(1)
+        self._set_progresso(1.0)
         self._limpar_stems()
         if not stems:
             self.status_var.set("⚠️  Nenhum stem encontrado.")
@@ -650,6 +684,7 @@ class App(ctk.CTk):
             stem["wave"].definir_mudo(not audivel)
         if self.player:
             self.player.alternar_stem(idx, audivel)
+            self._agendar_rebuild_mix()
         n = sum(1 for s in self.stems if s["var"].get())
         self.faixa_lbl.set(f"🔊 {n}/{len(self.stems)} stems audíveis")
 

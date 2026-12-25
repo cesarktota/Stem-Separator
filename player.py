@@ -2,24 +2,29 @@
 """
 Player de áudio multi-stem ao vivo (pygame).
 
-Arquitetura: cada stem fica carregado como array numpy int16 em RAM.
-Para tocar a partir de uma posição X, recortamos o array a partir de X e
-criamos um pygame.mixer.Sound novo. Isso dá seek REAL e religar stems em
-qualquer posição sem dessincronizar — coisa que pygame 2.6.1 NÃO faz com
-Sound.play(start=...) (o parâmetro start não existe em Sound, só em music).
+Arquitetura de sincronia (sessão 15e): TODOS os stems ativos são somados
+em um único buffer numpy e reproduzidos como UM ÚNICO canal SDL. Isso
+garante sincronia amostra-a-amostra entre os instrumentos.
 
-A posição de reprodução é um relógio próprio (time.monotonic), como antes.
+Motivo: com cada stem em um canal SDL separado, o SDL inicia cada canal em
+ciclos de buffer diferentes (2048 amostras ≈ 23-46 ms), produzindo um
+"flam" perceptível entre os instrumentos — piorava a cada marcar/desmarcar.
+Com buffer único, é fisicamente impossível um stem sair na frente do outro.
+
+Mudo/volume por stem = ganho aplicado na soma (Player.recarregar_mix()
+reconstrói o buffer). Volume mestre é aplicado direto no canal (pygame).
+A posição é um relógio próprio (time.monotonic) => seek REAL.
 """
 import time
 
 import numpy as np
 import pygame
 
-MAX_STEMS = 6  # htdemucs_6s gera 6 stems; pygame padrão tem 8 canais
+MAX_STEMS = 6  # htdemucs_6s gera 6 stems
 
 
 class Player:
-    """Toca um conjunto de stems simultaneamente, com mute por stem ao vivo."""
+    """Toca um conjunto de stems como UM mix único (sync perfeita entre eles)."""
 
     def __init__(self):
         pygame.mixer.init(frequency=44100, size=-16, channels=1, buffer=2048)
@@ -28,7 +33,6 @@ class Player:
         except Exception:
             pass
         self._amostras: list = []      # np.ndarray int16 por stem
-        self._sons: list = []          # pygame.mixer.Sound em reprodução (ou None)
         self.mudos: list[bool] = []   # True = stem desmarcado (silencioso)
         self._vols_stem: list[float] = []  # volume individual por stem (0..1)
         self.sr: int = 44100
@@ -37,6 +41,7 @@ class Player:
         self._seek_base: float = 0.0
         self._t0: float | None = None
         self._pausado: bool = False
+        self._som_atual = None          # Sound único (mix) em reprodução
         # Formato REAL do mixer (o Windows pode ignorar channels=1 e usar 2!
         # Um buffer mono tocado num mixer estéreo vira 2x de velocidade.)
         init = pygame.mixer.get_init()
@@ -83,9 +88,9 @@ class Player:
         """Carrega os stems (WAV) para reprodução ao vivo. Substitui os anteriores."""
         self.parar()
         self._amostras = []
-        self._sons = []
         self.mudos = []
         self._vols_stem = []
+        self._som_atual = None
         self.duracao = 0.0
         sr_ref = 44100
         for c in caminhos:
@@ -97,7 +102,6 @@ class Player:
                 sr_ref = sr or sr_ref
                 pcm = (np.clip(dados, -1.0, 1.0) * 32767.0).astype(np.int16)
                 self._amostras.append(pcm)
-                self._sons.append(None)
                 self.mudos.append(False)  # padrão: todos audíveis
                 self._vols_stem.append(1.0)  # volume individual padrão: 100%
                 if len(pcm) / float(sr_ref) > self.duracao:
@@ -139,32 +143,65 @@ class Player:
             return out.tobytes()
         return arr.tobytes()
 
+    # ---------------- mix único (sincronia) ----------------
+    def _montar_mix(self, i0: int):
+        """Soma os stems audíveis (com seus ganhos) a partir da amostra i0.
+
+        Retorna bytes no formato do mixer, ou None se nada audível."""
+        n_max = 0
+        for i, pcm in enumerate(self._amostras):
+            if self.mudos[i] or self._vols_stem[i] <= 0.0:
+                continue
+            n = len(pcm) - i0
+            if n > n_max:
+                n_max = n
+        if n_max <= 0:
+            return None
+        acc = np.zeros(n_max, dtype=np.float32)
+        for i, pcm in enumerate(self._amostras):
+            if self.mudos[i] or self._vols_stem[i] <= 0.0:
+                continue
+            rec = pcm[i0:i0 + n_max]
+            # Normaliza int16 -> float (-1..1) ANTES de somar, senao o clip
+            # em +/-1.0 esmaga tudo (valores int16 vao a +/-32767).
+            acc[:len(rec)] += (rec.astype(np.float32) / 32767.0) * self._vols_stem[i]
+        np.clip(acc, -1.0, 1.0, out=acc)
+        return self._para_formato_mixer((acc * 32767.0).astype(np.int16))
+
+    def _relancar(self, pos: float):
+        """Reconstrói o buffer único a partir de `pos` e toca."""
+        self._parar_sons()
+        dados = self._montar_mix(int(pos * self.sr))
+        if dados is not None:
+            try:
+                snd = pygame.mixer.Sound(buffer=dados)
+                snd.set_volume(self.volume)
+                snd.play(loops=0)
+                self._som_atual = snd
+            except Exception:
+                self._som_atual = None
+        else:
+            self._som_atual = None
+        self._seek_base = pos
+        self._t0 = time.monotonic()
+        self._pausado = False
+
+    def recarregar_mix(self):
+        """Aplica mudanças de mudo/volume AO VIVO: reconstrói o buffer único
+        a partir da posição atual. Chamado pelo app (coalescido via after)."""
+        if self._t0 is None and not self._pausado:
+            return  # parado: o estado já está registrado; valerá no próximo iniciar
+        self._relancar(self.posicao())
+
     # ---------------- controle ----------------
     def iniciar(self, start: float = 0.0):
-        """Toca todos os stems marcados simultaneamente, a partir de `start`."""
-        self._parar_sons()
+        """Toca o mix a partir de `start` (buffer único => sync perfeita)."""
         if not self._amostras:
             return
         start = max(0.0, float(start))
         if self.duracao > 0:
             start = min(start, max(0.0, self.duracao - 0.05))
-        i0 = int(start * self.sr)
-        for i, pcm in enumerate(self._amostras):
-            if self.mudos[i]:
-                continue
-            recorte = pcm[i0:]
-            if len(recorte) == 0:
-                continue
-            try:
-                snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(recorte))
-                snd.set_volume(self._vol_efetivo(i))
-                snd.play(loops=0)
-                self._sons[i] = snd
-            except Exception:
-                self._sons[i] = None
-        self._seek_base = start
-        self._t0 = time.monotonic()
-        self._pausado = False
+        self._relancar(start)
 
     def pausar(self):
         if self._t0 is not None and not self._pausado:
@@ -178,12 +215,13 @@ class Player:
 
     def retomar(self):
         if self._pausado:
-            self._pausado = False
-            self._t0 = time.monotonic()
             try:
                 pygame.mixer.unpause()
             except Exception:
-                self.iniciar(self._seek_base)
+                pass
+            # Reconstrói o mix a partir da posição pausada (mudanças de
+            # mudo/volume feitas durante a pausa passam a valer aqui).
+            self._relancar(self._seek_base)
 
     def parar(self):
         """Para tudo e volta ao início (mantém os stems carregados)."""
@@ -197,7 +235,7 @@ class Player:
             pygame.mixer.stop()
         except Exception:
             pass
-        self._sons = [None] * len(self._amostras)
+        self._som_atual = None
 
     def seek(self, segundos: float):
         """Relança a reprodução a partir de `segundos` (seek REAL)."""
@@ -218,36 +256,16 @@ class Player:
         self._t0 = None
         self._pausado = False
 
+    # ---------------- volumes ----------------
     def alternar_stem(self, indice: int, audivel: bool):
-        """Liga/desliga um stem AO VIVO a partir da posição atual (sem dessincronizar)."""
+        """Marca/desmarca um stem. Só registra o estado; a reconstrução do
+        buffer único ao vivo é feita pelo app via recarregar_mix() (coalescido)."""
         if indice < 0 or indice >= len(self._amostras):
             return
         novo_mudo = not audivel
         if self.mudos[indice] == novo_mudo:
-            return  # estado não mudou: evita canal duplicado
+            return
         self.mudos[indice] = novo_mudo
-        if self._t0 is None and not self._pausado:
-            return  # parado: o estado fica registrado em mudos
-        if audivel:
-            # religa o stem a partir da posição atual, sincronizado com os demais
-            try:
-                pos = self.posicao()
-                i0 = int(pos * self.sr)
-                pcm = self._amostras[indice]
-                if i0 < len(pcm):
-                    snd = pygame.mixer.Sound(buffer=self._para_formato_mixer(pcm[i0:]))
-                    snd.set_volume(self._vol_efetivo(indice))  # BUG FIX: era (i), variavel inexistente -> NameError engolido pelo try/except
-                    snd.play(loops=0)
-                    self._sons[indice] = snd
-            except Exception:
-                pass
-        else:
-            try:
-                if self._sons[indice] is not None:
-                    self._sons[indice].stop()
-                    self._sons[indice] = None
-            except Exception:
-                pass
 
     def _vol_efetivo(self, i: int) -> float:
         """Volume aplicado ao canal i = mestre * individual (0..1)."""
@@ -256,23 +274,17 @@ class Player:
         return max(0.0, min(1.0, self.volume * self._vols_stem[i]))
 
     def set_volume(self, v: float):
-        """Volume MESTRE: escala todos os canais proporcionalmente."""
+        """Volume MESTRE: escala o canal direto (grátis, sem rebuild)."""
         self.volume = max(0.0, min(1.0, v))
-        for i, snd in enumerate(self._sons):
-            if snd is not None:
-                try:
-                    snd.set_volume(self._vol_efetivo(i))
-                except Exception:
-                    pass
+        if self._som_atual is not None:
+            try:
+                self._som_atual.set_volume(self.volume)
+            except Exception:
+                pass
 
     def set_volume_stem(self, i: int, v: float):
-        """Volume INDIVIDUAL de um stem (0..1), aplicado ao vivo."""
+        """Volume INDIVIDUAL de um stem (0..1). Só registra o estado; o app
+        chama recarregar_mix() (coalescido) para aplicar ao vivo."""
         if i < 0 or i >= len(self._vols_stem):
             return
         self._vols_stem[i] = max(0.0, min(1.0, v))
-        snd = self._sons[i] if i < len(self._sons) else None
-        if snd is not None:
-            try:
-                snd.set_volume(self._vol_efetivo(i))
-            except Exception:
-                pass

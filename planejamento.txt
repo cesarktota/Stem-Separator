@@ -397,3 +397,28 @@ exe MENOR (prioridade máxima), mantendo executável único.
      removendo o bloco UPX do build_exe.bat.
 [OK] .gitignore: _upx/ adicionado.
 [>] Commit + push
+
+🔧 SESSÃO 15e — sync de áudio entre stems + nome do arquivo na barra (24/12/2026)
+-----------------------------------------------------------------------------------
+[?] Usuário ouvindo: música "fora de compasso" entre instrumentos (~poucos ms).
+[DIAGNÓSTICO] Causa raiz: cada stem é um canal SDL independente; canais
+     iniciados em ciclos de buffer diferentes (2048 amostras ≈ 23-46ms) saem
+     escalonados => flam perceptível. Piora a cada desmarcar/remarcar.
+[FIX] Player passa a somar todos os stems ativos num ÚNICO buffer (numpy
+     float32 => int16) e tocar como 1 canal só: sync garantida por construção.
+     Mudo/volume por stem viram ganhos aplicados na soma; set_volume master
+     continua via pygame (grátis). Rebuild throttleado p/ sliders.
+[>] PASSO 1: reescrever player.py (mix único). Backup: player.py.bak_antes_mix
+[OK] player.py reescrito: _montar_mix() soma stems ativos (int16 normalizado
+     p/ float) num único buffer => 1 canal SDL => sync perfeita por construção.
+     alternar_stem/set_volume_stem só registram estado; app chama
+     recarregar_mix() coalescido (máx 1 rebuild/100ms via after).
+     retomar() reconstrói o mix (mudanças da pausa valem).
+[OK] app.py: _nome_arquivo_barra() — barra em 100% mostra o nome do arquivo
+     aberto (truncado no meio se >80 chars); _set_progresso(0/1) roteado.
+[OK] Testes: test_mix_unico 13/13 OK (soma, mute, volume por stem, tocar,
+     posição, pausa, retomar, seek, parar); test_remarcar OK; test_ui_fixes
+     OK; test_nome_barra OK.
+[>] PASSO 2: rebuild do exe + teste headless + commit/push
+[OK] Exe rebuildado 00:49 (281 MB), headless OK (4 stems, BPM 129), GUI OK.
+[OK] Commit + push.
