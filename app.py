@@ -46,6 +46,22 @@ ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
 
+def nome_stem_pt(nome: str) -> str:
+    """Nome de exibição em PORTUGUÊS de um stem (remove o inglês do Demucs)."""
+    n = (nome or "").strip().lower()
+    if any(k in n for k in ("vocal", "voz", "voice")):
+        return "Voz"
+    if any(k in n for k in ("drum", "bateria", "perc")):
+        return "Bateria"
+    if any(k in n for k in ("bass", "baixo")):
+        return "Baixo"
+    if "guitar" in n:
+        return "Guitarra"
+    if "piano" in n or "tecla" in n or "key" in n:
+        return "Piano"
+    return "Outros"
+
+
 def fmt_tempo(seg: float) -> str:
     if seg is None or seg <= 0 or seg != seg:  # None/0/NaN
         return "00:00"
@@ -143,9 +159,6 @@ class App(ctk.CTk):
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
-        # Coalescer de rebuild do mix único: várias mudanças de checkbox/volume
-        # em sequência geram no máx. 1 reconstrução de buffer a cada ~100ms.
-        self._rebuild_pendente = False
 
         self._montar_ui()
         self._aplicar_icone_janela()
@@ -333,26 +346,10 @@ class App(ctk.CTk):
             self.player.set_volume(float(v))
 
     def _set_volume_stem(self, i: int, v: float):
-        """Volume individual de um stem (slider da linha), ao vivo."""
+        """Volume individual de um stem (slider da linha), AO VIVO — ajusta só
+        o set_volume do canal, sem reiniciar nada (zero pausas/clicks)."""
         if self.player:
             self.player.set_volume_stem(i, v)
-            self._agendar_rebuild_mix()
-
-    def _agendar_rebuild_mix(self):
-        """Coalesce: no máx. 1 reconstrução do buffer único a cada ~100ms,
-        não importa quantas mudanças (checkbox/volume) ocorram."""
-        if self._rebuild_pendente:
-            return
-        self._rebuild_pendente = True
-        self.after(100, self._fazer_rebuild_mix)
-
-    def _fazer_rebuild_mix(self):
-        self._rebuild_pendente = False
-        if self.player:
-            try:
-                self.player.recarregar_mix()
-            except Exception:
-                pass
 
     # ---------------- configurações e ajuda ----------------
     def _abrir_configuracoes(self):
@@ -653,18 +650,23 @@ class App(ctk.CTk):
         ctk.CTkCheckBox(linha, text="", variable=var, width=18,
                         command=lambda s=stem, i=idx: self._alternar_stem(s, i)).grid(
             row=0, column=0, padx=(8, 0), pady=8)
-        ctk.CTkLabel(linha, text=f"🎵 {nome}\n({cat})", width=110, anchor="w",
-                     font=ctk.CTkFont(size=12), justify="left").grid(
+        ctk.CTkLabel(linha, text=f"🎵 {nome_stem_pt(nome)}", width=110, anchor="w",
+                     font=ctk.CTkFont(size=12, weight="bold"), justify="left").grid(
             row=0, column=1, padx=6, pady=8, sticky="w")
         wave = WaveformArea(linha, height=48, on_seek=self._seek)
         wave.grid(row=0, column=2, sticky="nsew", padx=4, pady=6)
         self._todos_waves.append(wave)
         stem["wave"] = wave
-        # Volume individual deste stem (aplica ao vivo, sem pausar)
-        vol_stem = ctk.CTkSlider(linha, from_=0, to=1, width=90,
+        # Volume individual deste stem (AO VIVO, sem pausas). Rótulo "Vol" bem
+        # pequeno antes do slider indica que ele controla volume.
+        vol_box = ctk.CTkFrame(linha, fg_color="transparent")
+        vol_box.grid(row=0, column=3, padx=(6, 14), pady=8)
+        ctk.CTkLabel(vol_box, text="Vol", text_color="gray",
+                     font=ctk.CTkFont(size=9)).grid(row=0, column=0, padx=(0, 2))
+        vol_stem = ctk.CTkSlider(vol_box, from_=0, to=1, width=90,
                                  command=lambda v, i=idx: self._set_volume_stem(i, float(v)))
         vol_stem.set(1.0)
-        vol_stem.grid(row=0, column=3, padx=(6, 14), pady=8)
+        vol_stem.grid(row=0, column=1, padx=(0, 0))
         # Calcula os picos em segundo plano para não travar a UI
         threading.Thread(target=self._carregar_wave_bg, args=(caminho, wave), daemon=True).start()
 
@@ -684,7 +686,6 @@ class App(ctk.CTk):
             stem["wave"].definir_mudo(not audivel)
         if self.player:
             self.player.alternar_stem(idx, audivel)
-            self._agendar_rebuild_mix()
         n = sum(1 for s in self.stems if s["var"].get())
         self.faixa_lbl.set(f"🔊 {n}/{len(self.stems)} stems audíveis")
 

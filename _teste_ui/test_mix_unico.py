@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Teste do mix único (sessão 15e): verifica que o buffer reproduzido é a SOMA
-dos stems ativos com seus ganhos — ou seja, sync amostra-a-amostra garantida.
-
-Gera 2 stems sintéticos (440 Hz e 880 Hz), carrega no Player e inspeciona
-o buffer gerado por _montar_mix()."""
+"""Teste da arquitetura de canais separados (sessão 15f): cada stem é um canal
+SDL próprio; mudo/volume ajustam set_volume AO VIVO (o canal continua tocando,
+nada é reiniciado => zero pausas). Verifica também que todos os canais tocam."""
 import os, sys, time, wave, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
@@ -22,15 +20,7 @@ def gera_wav(caminho, freq, amp=0.4):
         w.writeframes(x.tobytes())
 
 
-def le_mix(p, dados_bytes):
-    """Decodifica o buffer do mixer para mono float (-1..1)."""
-    arr = np.frombuffer(dados_bytes, dtype=np.int16).astype(np.float64) / 32767.0
-    if p._mix_ch == 2:
-        arr = arr.reshape(-1, 2)[:, 0]
-    return arr
-
-
-tmp = tempfile.mkdtemp(prefix="mixtest_")
+tmp = tempfile.mkdtemp(prefix="canais_")
 f1 = os.path.join(tmp, "voz.wav")
 f2 = os.path.join(tmp, "bateria.wav")
 gera_wav(f1, 440.0)
@@ -50,43 +40,33 @@ p.set_stems([f1, f2])
 checa("2 stems carregados", len(p._amostras) == 2)
 checa("duração ~1s", abs(p.duracao - DUR) < 0.05)
 
-# 1) Mix completo = soma dos dois (tolerância por clipping/resample do mixer)
-dados = p._montar_mix(0)
-checa("mix completo não vazio", dados is not None and len(dados) > 0)
-mix = le_mix(p, dados)
-import audio_utils
-voz, _, _ = audio_utils.ler_wav_mono(f1)
-voz = (voz * 32767.0).astype(np.int16).astype(np.float64) / 32767.0
-bat, _, _ = audio_utils.ler_wav_mono(f2)
-bat = (bat * 32767.0).astype(np.int16).astype(np.float64) / 32767.0
-n = min(len(mix), len(voz), len(bat))
-soma = np.clip(voz[:n] + bat[:n], -1.0, 1.0)
-er = np.max(np.abs(mix[:n] - soma))
-checa(f"soma correta (erro máx {er:.4f})", er < 0.02)
-
-# 2) Mute do stem 0 => mix == só bateria
-p.alternar_stem(0, False)
-p.recarregar_mix()
-mix = le_mix(p, p._montar_mix(0))
-n = min(len(mix), len(bat))
-er = np.max(np.abs(mix[:n] - bat[:n]))
-checa(f"mute => só o outro stem (erro {er:.4f})", er < 0.02)
-
-# 3) Volume 0.5 no stem 1 => escala pela metade
-p.alternar_stem(0, True)
-p.set_volume_stem(1, 0.5)
-mix = le_mix(p, p._montar_mix(0))
-n = min(len(mix), len(voz), len(bat))
-soma2 = np.clip(voz[:n] + bat[:n] * 0.5, -1.0, 1.0)
-er = np.max(np.abs(mix[:n] - soma2))
-checa(f"volume por stem aplicado (erro {er:.4f})", er < 0.02)
-
-# 4) Tocar de verdade: um único canal SDL tocando
-p.set_volume_stem(1, 1.0)
+# 1) Tocar: ambos os canais ativos
 p.iniciar(0.0)
 time.sleep(0.3)
 checa("pygame tocando (get_busy)", bool(pygame.mixer.get_busy()))
 checa("player.tocando", p.tocando)
+checa("2 sons criados", sum(1 for s in p._sons if s is not None) == 2)
+
+# 2) Mudo (desmarcar) => volume 0 do canal, MAS o canal continua tocando
+p.alternar_stem(0, False)
+checa("mudo registrado", p.mudos[0] is True)
+v0 = p._sons[0].get_volume() if p._sons[0] else None
+checa(f"canal mudo com volume 0 (vol={v0})", v0 == 0.0)
+checa("ainda tocando após mudo (sem parar)", bool(pygame.mixer.get_busy()))
+
+# 3) Remudo => volume restaurado (mestre * individual)
+p.alternar_stem(0, True)
+v0b = p._sons[0].get_volume() if p._sons[0] else None
+checa(f"remudo restaura volume (vol={v0b})", v0b is not None and v0b > 0)
+
+# 4) Volume por stem AO VIVO (sem reiniciar): ajusta set_volume do canal
+p.set_volume(1.0)          # mestre 100%
+p.set_volume_stem(1, 0.5)
+v1 = p._sons[1].get_volume() if p._sons[1] else None
+checa(f"volume por stem aplicado (vol={v1})", v1 is not None and abs(v1 - 0.5) < 0.01)
+p.set_volume_stem(1, 1.0)
+
+# 5) Posição avança; pausa congela; retomar volta; seek reposiciona
 pos1 = p.posicao()
 time.sleep(0.3)
 checa(f"posição avança ({pos1:.2f} -> {p.posicao():.2f})", p.posicao() > pos1)
@@ -106,4 +86,4 @@ time.sleep(0.1)
 checa("parar => não busy", not pygame.mixer.get_busy())
 pygame.mixer.quit()
 
-print("MIX_UNICO_OK" if falhas == 0 else f"FALHAS={falhas}")
+print("CANAIS_SEPARADOS_OK" if falhas == 0 else f"FALHAS={falhas}")

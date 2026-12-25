@@ -422,3 +422,18 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [>] PASSO 2: rebuild do exe + teste headless + commit/push
 [OK] Exe rebuildado 00:49 (281 MB), headless OK (4 stems, BPM 129), GUI OK.
 [OK] Commit + push.
+
+=== SESSAO 15f — volume por stem SEM pausas + nomes PT ===
+[OK] Diagnostico: pausas ao arrastar sliders de volume vinham do
+     rebuild+restart do canal a cada mudanca de volume (15e).
+[OK] Decisao: voltar a CANAIS SDL SEPARADOS por stem; mudo = set_volume(0)
+     (canal continua tocando); volume ao vivo via set_volume => ZERO pausas.
+[OK] player.py reescrito (canais separados, criados em lote e iniciados num
+     unico loop fechado => sync); removidos _montar_mix/recarregar_mix.
+[OK] app.py: nomes dos stems so em portugues (Voz/Bateria/Baixo/Guitarra/
+     Piano/Outros); 'Vol' pequeno antes de cada slider; coalescer removido.
+[OK] Testes: test_mix_unico OK, test_remarcar OK (busy=True durante mudo,
+     posicao continua avançando), test_ui_fixes OK, test_nome_barra OK.
+[>] PASSO: rebuild do exe + teste headless + commit/push
+[OK] Exe rebuildado 01:43 (~281 MB), headless OK (4 stems, BPM 129), GUI OK.
+[OK] Commit + push.
