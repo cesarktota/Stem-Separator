@@ -22,6 +22,38 @@ import pygame
 
 MAX_STEMS = 6  # htdemucs_6s gera 6 stems
 
+# Equalizador: 5 bandas (centros em Hz, estilo oitavas ISO)
+BANDAS_EQ_HZ = [60, 230, 910, 3600, 14000]
+
+
+def curva_eq(ganhos_db, sr, f, z=None, largura_oitavas=1.0):
+    """Resposta em magnitude (linear) de 5 filtros peaking RBJ nas frequências f.
+
+    `z` opcional = e^{-j·2πf/sr} pré-computado (cache por tamanho de FFT).
+    Ganho 0 dB => curva 1 (flat). Sem scipy: numpy puro, exe não cresce."""
+    mag = np.ones(len(f), dtype=np.float64)
+    if z is None:
+        w = 2.0 * np.pi * np.asarray(f, dtype=np.float64) / sr
+        z = np.exp(-1j * w)
+    z2 = z * z
+    for f0, g in zip(BANDAS_EQ_HZ, ganhos_db):
+        if abs(g) < 1e-3:
+            continue
+        A = 10.0 ** (g / 40.0)
+        w0 = 2.0 * np.pi * f0 / sr
+        s = np.sin(w0)
+        alpha = s * np.sinh((np.log(2.0) / 2.0) * largura_oitavas * w0 / s)
+        b0 = 1.0 + alpha * A
+        b1 = -2.0 * np.cos(w0)
+        b2 = 1.0 - alpha * A
+        a0 = 1.0 + alpha / A
+        a1 = -2.0 * np.cos(w0)
+        a2 = 1.0 - alpha / A
+        num = b0 + b1 * z + b2 * z2
+        den = a0 + a1 * z + a2 * z2
+        mag *= np.abs(num) / np.abs(den)
+    return mag
+
 
 class Player:
     """Toca um conjunto de stems em canais SDL separados (sync + volume ao vivo)."""
@@ -32,7 +64,11 @@ class Player:
             pygame.mixer.set_num_channels(MAX_STEMS + 2)
         except Exception:
             pass
-        self._amostras: list = []      # np.ndarray int16 por stem
+        self._amostras: list = []      # np.ndarray int16 por stem (com EQ aplicado)
+        self._amostras_orig: list = []  # np.ndarray int16 por stem (SEM EQ — fonte)
+        self._eq_db: list[float] = [0.0] * len(BANDAS_EQ_HZ)
+        self._espectros_orig: list = []  # cache rfft(int16->float32) por stem
+        self._eq_cache_n = 0               # tamanho da FFT cacheada (z)
         self.mudos: list[bool] = []   # True = stem desmarcado (volume 0)
         self._vols_stem: list[float] = []  # volume individual por stem (0..1)
         self._sons: list = []          # pygame.mixer.Sound por stem (ou None)
@@ -89,6 +125,10 @@ class Player:
         """Carrega os stems (WAV) para reprodução ao vivo. Substitui os anteriores."""
         self.parar()
         self._amostras = []
+        self._amostras_orig = []
+        self._espectros_orig = []
+        self._eq_db = [0.0] * len(BANDAS_EQ_HZ)
+        self._eq_cache_n = 0
         self.mudos = []
         self._vols_stem = []
         self._sons = []
@@ -103,6 +143,7 @@ class Player:
                 sr_ref = sr or sr_ref
                 pcm = (np.clip(dados, -1.0, 1.0) * 32767.0).astype(np.int16)
                 self._amostras.append(pcm)
+                self._amostras_orig.append(pcm)
                 self.mudos.append(False)  # padrão: todos audíveis
                 self._vols_stem.append(1.0)  # volume individual padrão: 100%
                 if len(pcm) / float(sr_ref) > self.duracao:
@@ -191,6 +232,53 @@ class Player:
                 snd.set_volume(self._vol_efetivo(indice))
             except Exception:
                 pass
+
+    # ---------------- equalizador (5 bandas) ----------------
+    def _garantir_espectro(self, i: int, n: int):
+        """Cache do espectro rfft do stem original (calculado 1x por faixa)."""
+        while len(self._espectros_orig) <= i:
+            self._espectros_orig.append(None)
+        if self._espectros_orig[i] is None and n > 0:
+            x = self._amostras_orig[i].astype(np.float32)
+            self._espectros_orig[i] = np.fft.rfft(x)
+        if self._eq_cache_n != n and n > 0:
+            self._eq_cache_n = n
+
+    def _eq_arr(self, i: int, ganhos):
+        """Filtra o stem i no domínio da frequência: rfft(orig) * curva -> irfft."""
+        pcm = self._amostras_orig[i]
+        n = len(pcm)
+        if n == 0:
+            return pcm
+        self._garantir_espectro(i, n)
+        X = self._espectros_orig[i]
+        f = np.fft.rfftfreq(n, d=1.0 / self.sr)
+        mag = curva_eq(ganhos, self.sr, f)
+        Xeq = X * mag.astype(np.complex64)
+        y = np.fft.irfft(Xeq, n=n)
+        return (np.clip(y / 32768.0, -1.0, 1.0) * 32767.0).astype(np.int16)
+
+    def aplicar_eq(self, ganhos_db):
+        """Aplica equalização de 5 bandas (ganho dB por banda) a TODOS os stems.
+        Se estiver tocando, relança os canais do ponto atual (todos juntos => sync).
+        Ganhos 0 dB em tudo devolve o áudio original sem reconversão."""
+        ganhos = [max(-24.0, min(24.0, float(g))) for g in ganhos_db]
+        if len(ganhos) != len(BANDAS_EQ_HZ):
+            return
+        if all(abs(g - e) < 1e-6 for g, e in zip(ganhos, self._eq_db)):
+            return
+        self._eq_db = ganhos
+        flat = all(abs(g) < 1e-3 for g in ganhos)
+        if flat:
+            self._amostras = list(self._amostras_orig)
+        else:
+            self._amostras = [self._eq_arr(i, ganhos) for i in range(len(self._amostras_orig))]
+        if self._t0 is not None:
+            self.iniciar(self.posicao())
+
+    @property
+    def eq_ativo(self) -> bool:
+        return any(abs(g) >= 1e-3 for g in self._eq_db)
 
     # ---------------- velocidade ----------------
     def _reamostrar(self, pcm, ratio: float):

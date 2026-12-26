@@ -14,10 +14,12 @@ linhas de posição ficam perfeitamente alinhadas entre stems.
 Paleta de cores: define_paleta() permite alternar claro/escuro; cada
 canvas relê as cores a cada desenho.
 """
+import io
 import os
 import tkinter as tk
 
 N_COLUNAS = 800  # número fixo de blocos do waveform (barras escalam com a largura)
+CAPA_ALPHA = 0.22  # opacidade da capa do MP3 usada como marca d'água
 
 # Paleta ativa (o app ajusta ao trocar de tema com define_paleta())
 _PALETA = {
@@ -49,11 +51,26 @@ class WaveformArea(tk.Canvas):
         self._idx_colorido = 0             # até qual coluna já está "tocada"
         self._frac_atual = 0.0             # última fração recebida (sobrevive a redraws)
         self._linha_pos = None
+        # Capa do MP3 como marca d'água DE DENTRO do canvas (CTk não tem
+        # transparência real entre widgets: fg_color="transparent" vira a cor
+        # do tema => a capa desenhada atrás das linhas fica escondida. Aqui a
+        # capa é um item do PRÓPRIO canvas, logo abaixo das barras: sempre visível.)
+        self._capa = None                  # PIL.Image RGB original (sem blend)
+        self._capa_photo = None            # tk.PhotoImage em cache
+        self._capa_cache_key = None        # (w, h, bg) do cache
         self.bind("<Button-1>", self._ao_clique)
         self.bind("<B1-Motion>", self._ao_arrastar)
         self._placeholder()
 
     # ---------------- API pública ----------------
+    def definir_capa(self, img_pil):
+        """Recebe a capa do MP3 (PIL.Image RGB) como marca d'água de fundo."""
+        self._capa = img_pil
+        self._capa_photo = None
+        self._capa_cache_key = None
+        if self._mins is not None:
+            self._redesenhar()
+
     def limpar(self):
         self._mins = self._maxs = None
         self._dur = 0.0
@@ -176,6 +193,24 @@ class WaveformArea(tk.Canvas):
         frac = max(0.0, min(1.0, x / max(1, self.winfo_width())))
         self.on_seek(frac * self._dur)
 
+    def _desenhar_capa(self, w: int, h: int):
+        """Desenha a capa (esticada, mesclada ao fundo do tema) como item do
+        FUNDO do canvas — abaixo das barras de waveform."""
+        if self._capa is None:
+            return
+        from PIL import Image
+        bg = _PALETA["bg"]
+        key = (w, h, bg)
+        if self._capa_cache_key != key:
+            img = self._capa.resize((w, h), Image.LANCZOS)
+            fondo = Image.new("RGB", img.size, bg)
+            img = Image.blend(fondo, img, CAPA_ALPHA)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            self._capa_photo = tk.PhotoImage(data=buf.getvalue())
+            self._capa_cache_key = key
+        self.create_image(0, 0, anchor="nw", image=self._capa_photo)
+
     def _redesenhar(self):
         self.delete("all")
         self._barras = []
@@ -183,6 +218,7 @@ class WaveformArea(tk.Canvas):
         w = max(self.winfo_width(), 10)
         h = max(self.winfo_height(), 10)
         meio = h / 2.0
+        self._desenhar_capa(w, h)
         if self._mudo:
             # stem removido do mix: linha reta fina, sem ondulações
             self.create_line(0, meio, w, meio, fill=_PALETA["mudo"], width=2)

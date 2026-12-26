@@ -50,25 +50,23 @@ def rodar():
         print(f"frações={[f'{f:.4f}' for f in xs]} mov={'OK' if mov else 'FAIL'} "
               f"iguais={'OK' if iguais else 'FAIL'}")
         a._parar()
-        # --- capa esticada preenche o fundo ---
-        # gera mp3 fake com capa e aplica
+        # --- capa como marca d'água DENTRO de cada canvas (nova mecânica) ---
+        # CTk não tem transparência real entre widgets; a capa agora é um item
+        # do PRÓPRIO canvas de cada waveform (fundo, abaixo das barras).
         from PIL import Image
         img = Image.new("RGB", (200, 200), (30, 120, 200))
         a._capa_img = img
-        a._aplicar_capa_fundo()
+        for s in a.stems:
+            s["wave"].definir_capa(img)
+        a.wave.definir_capa(img)
         a.update(); time.sleep(0.5); a.update()
-        lbl = a._capa_lbl
-        ok_capa = lbl is not None
-        if ok_capa:
-            try:
-                lw = lbl.winfo_width(); lw_frame = a.frame_stems.winfo_width()
-                ok_capa = lw >= lw_frame - 4
-                print(f"capa largura lbl={lw} frame={lw_frame} {'OK' if ok_capa else 'FAIL'}")
-            except Exception as e:
-                ok_capa = False
-                print("capa FAIL:", e)
-        else:
-            print("capa FAIL: sem label")
+        ok_capa = True
+        for wv in [a.wave] + [s["wave"] for s in a.stems]:
+            itens = wv.find_all()
+            tem_img = any(wv.type(i) == "image" for i in itens)
+            primeiro_img = bool(itens) and wv.type(itens[0]) == "image"
+            ok_capa = ok_capa and tem_img and primeiro_img
+        print(f"capa nos canvases (item de imagem no fundo) {'OK' if ok_capa else 'FAIL'}")
         falhas += sum(0 if b else 1 for b in (mov, iguais, ok_capa))
         print("LINHAS_SINCS_OK" if falhas == 0 else f"FALHAS={falhas}")
     finally:

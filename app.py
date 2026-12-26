@@ -32,6 +32,10 @@ MODELOS = {
     "HTDemucs — 4 stems (bateria, baixo, voz, outros)  [recomendado]": "htdemucs",
     "HTDemucs 6S — 6 stems (+ guitarra, piano)": "htdemucs_6s",
 }
+
+# Bandas do equalizador (rótulo na janela, frequência em Hz)
+BANDAS_EQ_UI = [("60 Hz", 60), ("230 Hz", 230), ("910 Hz", 910),
+                 ("3,6 kHz", 3600), ("14 kHz", 14000)]
 FORMATOS_SUPORTADOS = [
     ("Arquivos de áudio", "*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.wma"),
     ("Todos os arquivos", "*.*"),
@@ -162,9 +166,11 @@ class App(ctk.CTk):
         self._vel_aplicando_id = None   # debounce da velocidade
         self._vel_pendente = 1.0
         self._capa_img = None            # PIL.Image da capa do MP3 (se houver)
-        self._capa_lbl = None            # label da marca d'água nos stems
-        self._capa_resize_id = None      # throttle do resize da capa
-        self._capa_bind_ok = False        # bind de resize da capa já feito?
+        # Equalizador (janela + estado do debounce)
+        self._eq_win = None
+        self._eq_sliders: list = []
+        self._eq_lbls: list = []
+        self._eq_aplicando_id = None
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -183,7 +189,7 @@ class App(ctk.CTk):
         # --- Barra de menus superior ---
         menu_bar = ctk.CTkFrame(self, corner_radius=0)
         menu_bar.grid(row=0, column=0, sticky="ew")
-        menu_bar.grid_columnconfigure(4, weight=1)
+        menu_bar.grid_columnconfigure(5, weight=1)
         ctk.CTkLabel(menu_bar, text="🎛️  Stem Separator",
                      font=ctk.CTkFont(size=17, weight="bold")).grid(
             row=0, column=0, padx=(16, 10), pady=8, sticky="w")
@@ -195,15 +201,19 @@ class App(ctk.CTk):
                       border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
                       command=self._abrir_configuracoes).grid(
             row=0, column=2, padx=4, pady=8)
+        ctk.CTkButton(menu_bar, text="🎚️  Equalizador", fg_color="transparent",
+                      border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
+                      command=self._abrir_equalizador).grid(
+            row=0, column=3, padx=4, pady=8)
         ctk.CTkButton(menu_bar, text="❓  Ajuda", fg_color="transparent",
                       border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
                       command=self._abrir_ajuda).grid(
-            row=0, column=3, padx=4, pady=8)
+            row=0, column=4, padx=4, pady=8)
         self.bpm_lbl = ctk.CTkLabel(menu_bar, textvariable=self.bpm_var,
                                      text_color="#4a9eff", font=ctk.CTkFont(weight="bold"))
-        self.bpm_lbl.grid(row=0, column=5, padx=(0, 10), sticky="e")
+        self.bpm_lbl.grid(row=0, column=6, padx=(0, 10), sticky="e")
         self.lbl_hw = ctk.CTkLabel(menu_bar, text="Hardware: …", text_color="gray")
-        self.lbl_hw.grid(row=0, column=6, padx=(0, 16), sticky="e")
+        self.lbl_hw.grid(row=0, column=7, padx=(0, 16), sticky="e")
 
         # --- Linha de progresso (carregamento/separação) ---
         prog_row = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
@@ -331,6 +341,7 @@ class App(ctk.CTk):
         if path:
             self.arquivo_entrada.set(path)
             self._carregar_capa(path)  # capa embutida do MP3 vira marca d'água (se houver)
+            self._eq_reset_ui()         # música nova => equalizador volta a 0 dB
             # música nova => velocidade volta a 1,0x
             self._vel_pendente = 1.0
             self.vel_slider.set(0)
@@ -475,9 +486,8 @@ class App(ctk.CTk):
                 w.redesenhar_se_tem_dados()
             except Exception:
                 pass
-        # Re-mescla a capa com a nova cor de fundo do tema
-        if self._capa_img is not None:
-            self._aplicar_capa_fundo()
+        # A capa é re-mesclada automaticamente: cada waveform redesenha com a
+        # nova cor do tema (o blend usa a paleta atual como fundo).
 
     def _abrir_ajuda(self):
         win = ctk.CTkToplevel(self)
@@ -657,7 +667,6 @@ class App(ctk.CTk):
     def _separacao_ok(self, stems, pasta):
         self._set_progresso(1.0)
         self._limpar_stems()
-        self._aplicar_capa_fundo()  # marca d'água fica atrás dos stems
         if not stems:
             self.status_var.set("⚠️  Nenhum stem encontrado.")
             return
@@ -689,8 +698,9 @@ class App(ctk.CTk):
         stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None, "led": None}
         self.stems.append(stem)
 
-        # fg_color transparent: a marca d'água (capa do MP3) aparece atrás
-        # das linhas; os waveforms mantêm o fundo próprio do tema.
+        # A marca d'água (capa do MP3) é desenhada DENTRO do canvas de cada
+        # waveform (CTk não tem transparência real entre widgets — ver
+        # waveform_canvas.py::_desenhar_capa).
         linha = ctk.CTkFrame(self.frame_stems, fg_color="transparent")
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(3, weight=1)
@@ -712,6 +722,8 @@ class App(ctk.CTk):
         stem["led"] = led
         wave = WaveformArea(linha, height=48, on_seek=self._seek)
         wave.grid(row=0, column=3, sticky="nsew", padx=4, pady=6)
+        if self._capa_img is not None:
+            wave.definir_capa(self._capa_img)
         self._todos_waves.append(wave)
         stem["wave"] = wave
         # Volume individual deste stem (AO VIVO, sem pausas). Rótulo "Vol" bem
@@ -908,103 +920,132 @@ class App(ctk.CTk):
 
     # ---------------- capa do MP3 como marca d'água ----------------
     def _carregar_capa(self, caminho: str):
-        """Extrai a capa embutida do MP3 (se houver) para usar de fundo dos stems."""
+        """Extrai a capa embutida do MP3 (se houver) para usar como marca d'água."""
         self._capa_img = None
         try:
             if caminho.lower().endswith(".mp3"):
                 self._capa_img = audio_utils.extrair_capa_mp3(caminho)
         except Exception:
             self._capa_img = None
+        # A capa vira marca d'água DENTRO do canvas do waveform principal
+        # (e de cada stem em _adicionar_stem). CTk não tem transparência real
+        # entre widgets, então desenhar "atrás" via lower() não funciona.
 
-    def _aplicar_capa_fundo(self):
-        """Desenha a capa (bem transparente, mesclada ao fundo do tema) ESTICADA
-        para preencher toda a área de stems, ATRÁS das linhas (lower() garante
-        o empilhamento mesmo após recriações)."""
-        self._remover_capa_lbl()
-        if self._capa_img is None:
-            return
-        try:
-            self._garantir_bind_capa()
-            self._redesenhar_capa()
-        except Exception:
-            self._capa_lbl = None
-
-    def _remover_capa_lbl(self):
-        if self._capa_lbl is not None:
+        if self._capa_img is not None:
             try:
-                self._capa_lbl.destroy()
+                self.wave.definir_capa(self._capa_img)
             except Exception:
                 pass
-            self._capa_lbl = None
 
-    def _garantir_bind_capa(self):
-        """Bind de resize com add=True (preserva os binds internos do CTk,
-        como o do scrollregion). Bind uma única vez."""
-        if self._capa_bind_ok:
+    # ---------------- equalizador (5 bandas) ----------------
+    def _abrir_equalizador(self):
+        """Janela com um slider de ganho por banda de frequência (±12 dB)."""
+        if self._eq_win is not None:
+            try:
+                if self._eq_win.winfo_exists():
+                    self._eq_win.lift()
+                    return
+            except Exception:
+                pass
+        win = ctk.CTkToplevel(self)
+        self._eq_win = win
+        win.title("🎚️  Equalizador")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(win, text="Equalizador — 5 bandas (±12 dB)",
+                     font=ctk.CTkFont(size=14, weight="bold")
+                     ).grid(row=0, column=0, columnspan=3, padx=14, pady=(12, 6), sticky="w")
+        self._eq_sliders = []
+        self._eq_lbls = []
+        for r, (nome_banda, _freq) in enumerate(BANDAS_EQ_UI, start=1):
+            ctk.CTkLabel(win, text=nome_banda, width=64, anchor="e",
+                         font=ctk.CTkFont(size=11)).grid(
+                row=r, column=0, padx=(14, 6), pady=4, sticky="e")
+            sl = ctk.CTkSlider(win, from_=-12, to=12, width=200,
+                               command=self._eq_mudou)
+            sl.set(0)
+            sl.grid(row=r, column=1, padx=6, pady=4, sticky="ew")
+            lbl = ctk.CTkLabel(win, text=self._fmt_db(0), width=64, anchor="w",
+                               text_color="gray", font=ctk.CTkFont(size=11))
+            lbl.grid(row=r, column=2, padx=(6, 14), pady=4, sticky="w")
+            self._eq_sliders.append(sl)
+            self._eq_lbls.append(lbl)
+        rodape = ctk.CTkFrame(win, fg_color="transparent")
+        rodape.grid(row=len(BANDAS_EQ_UI) + 1, column=0, columnspan=3,
+                    padx=14, pady=(8, 12), sticky="ew")
+        rodape.grid_columnconfigure(0, weight=1)
+        ctk.CTkButton(rodape, text="Reset", width=90,
+                      command=self._eq_reset).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(rodape, text="Aplica ao áudio ~0,4 s após soltar o slider",
+                     text_color="gray", font=ctk.CTkFont(size=10)
+                     ).grid(row=0, column=1, columnspan=2, sticky="e")
+        win.protocol("WM_DELETE_WINDOW", self._eq_fechar)
+
+    def _eq_mudou(self, _valor=None):
+        """Atualiza os textos de dB e agenda a aplicação (debounce 400 ms)."""
+        for r, lbl in enumerate(self._eq_lbls):
+            try:
+                lbl.configure(text=self._fmt_db(self._eq_sliders[r].get()))
+            except Exception:
+                pass
+        if self._eq_aplicando_id is not None:
+            try:
+                self.after_cancel(self._eq_aplicando_id)
+            except Exception:
+                pass
+        self._eq_aplicando_id = self.after(400, self._eq_aplicar)
+
+    def _eq_aplicar(self):
+        self._eq_aplicando_id = None
+        if not self.player or not self.player.ativo:
             return
         try:
-            self.frame_stems.bind("<Configure>", self._capa_on_resize, add=True)
-            cv = getattr(self.frame_stems, "_parent_canvas", None)
-            if cv is not None:
-                cv.bind("<Configure>", self._capa_on_resize, add=True)
-            self._capa_bind_ok = True
+            ganhos = [float(s.get()) for s in self._eq_sliders]
+            self.player.aplicar_eq(ganhos)
+            n_atv = sum(1 for g in ganhos if abs(g) >= 1e-3)
+            self.status_var.set(
+                f"🎚️ Equalizador: {n_atv} banda(s) ajustada(s)" if n_atv
+                else "🎚️ Equalizador em 0 dB (flat)")
         except Exception:
             pass
 
-    def _altura_viewport_stems(self):
-        """Altura visível da área de stems (a viewport do scroll, não o conteúdo)."""
-        try:
-            cv = getattr(self.frame_stems, "_parent_canvas", None)
-            if cv is not None:
-                h = cv.winfo_height()
-                if h > 10:
-                    return h
-        except Exception:
-            pass
-        return self.frame_stems.winfo_height()
+    def _eq_reset(self):
+        """Botão Reset: todos os sliders voltam a 0 dB."""
+        for s in self._eq_sliders:
+            s.set(0)
+        self._eq_mudou()  # CTk: slider.set() não dispara command => chamar aqui
 
-    def _capa_on_resize(self, _event=None):
-        """Re-estica a capa quando a janela muda de tamanho (com throttle)."""
-        if self._capa_resize_id is not None:
+    def _eq_fechar(self):
+        if self._eq_aplicando_id is not None:
             try:
-                self.after_cancel(self._capa_resize_id)
+                self.after_cancel(self._eq_aplicando_id)
             except Exception:
                 pass
-        self._capa_resize_id = self.after(350, self._redesenhar_capa)
+            self._eq_aplicando_id = None
+        if self._eq_win is not None:
+            try:
+                self._eq_win.destroy()
+            except Exception:
+                pass
+            self._eq_win = None
 
-    def _redesenhar_capa(self):
-        """Cria/atualiza a label da capa esticada. Atualiza NO LUGAR (configure)
-        quando já existe, para não alterar a ordem de empilhamento."""
-        self._capa_resize_id = None
-        if self._capa_img is None:
-            self._remover_capa_lbl()
+    def _eq_reset_ui(self):
+        """Nova música => sliders da janela de EQ voltam a 0 dB (se aberta)."""
+        if self._eq_win is None:
             return
         try:
-            from PIL import Image
-            w = max(self.frame_stems.winfo_width(), 320)
-            # Cobre a viewport E o conteúdo rolável (se houver muitos stems)
-            h = max(self._altura_viewport_stems(), self.frame_stems.winfo_height(), 180)
-            # Estica (sem manter proporção) para preencher todo o fundo
-            img = self._capa_img.resize((w, h), Image.LANCZOS)
-            bg = "#101114" if self._tema_atual == "dark" else "#ececf1"
-            fondo = Image.new("RGB", img.size, bg)
-            img = Image.blend(fondo, img, 0.22)  # bem transparente
-            cimg = ctk.CTkImage(light_image=img, dark_image=img, size=(w, h))
-            # CTk 6.0: width/height devem ir no construtor; place() não aceita.
-            # Recria a label (ordem de empilhamento volta ao final => lower()).
-            self._remover_capa_lbl()
-            lbl = ctk.CTkLabel(self.frame_stems, image=cimg, text="",
-                               fg_color="transparent", width=w, height=h)
-            self._capa_lbl = lbl
-            try:
-                lbl.lower()  # fica atrás de todos os filhos (linhas dos stems)
-            except Exception:
-                pass
-            self._capa_lbl.place(x=0, y=0)
+            if self._eq_win.winfo_exists():
+                for s in self._eq_sliders:
+                    s.set(0)
+                for lbl in self._eq_lbls:
+                    lbl.configure(text=self._fmt_db(0))
         except Exception:
-            if os.environ.get("STEM_DEBUG"):
-                import traceback; traceback.print_exc()
-            self._capa_lbl = None
+            pass
+
+    @staticmethod
+    def _fmt_db(v: float) -> str:
+        return f"{v:+.1f}".replace(".", ",") + " dB"
 
 
 class _QueueWriter:

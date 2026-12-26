@@ -485,3 +485,45 @@ exe MENOR (prioridade máxima), mantendo executável único.
      test_ui_fixes, test_nome_barra, test_15g) — todos OK.
 [OK] Exe rebuildado (~281 MB), headless OK (4 stems), GUI OK.
 [OK] Commit + push.
+
+=== SESSÃO 16 — capa VISÍVEL + equalizador (24/12/2026) ===
+[?] Usuário: capa do MP3 "ainda não apareceu" como fundo dos stems.
+[DIAGNÓSTICO] Causa raiz CONFIRMADA no fonte do CTk 6.0 (ctk_frame.py:117):
+     fg_color="transparent" NÃO é alfa real — o retângulo interno do frame é
+     preenchido com self._bg_color (opaco). Cada linha de stem pinta um bloco
+     opaco por cima da capa; o mecanismo antigo (label com lower()) só era
+     visível nas folgas vazias do scroll frame. Impossível ter alfa real
+     entre widgets no Tk/CTk.
+[FIX] Capa agora é desenhada DENTRO do canvas de cada waveform (item do
+     fundo, abaixo das barras): waveform_canvas.py ganhou definir_capa() +
+     _desenhar_capa() (PIL mescla 22% sobre a cor do tema atual, estica para
+     preencher o canvas, cache por (w,h,bg); re-mescla ao trocar tema).
+     app.py: _adicionar_stem e _carregar_capa passam a capa aos canvases;
+     mecanismo antigo por label removido (código morto limpo).
+[OK] Teste: test_capa_visivel (screenshot + contagem de pixels na faixa dos
+     stems) => 71.005 pixels azuis da capa — CAPA_VISIVEL_OK.
+     test_linhas_sincs atualizado para a nova mecânica — OK.
+[OK] EQUALIZADOR: botão "🎚️ Equalizador" no menu superior abre janela com 5
+     sliders (60/230/910 Hz/3,6k/14k, ±12 dB, filtros peaking RBJ) + botão
+     Reset. Implementação em numpy PURO (rfft -> curva analítica -> irfft),
+     SEM scipy (exe não cresce). player.py: curva_eq(), aplicar_eq() (amostras
+     originais preservadas em _amostras_orig; espectro rfft cacheado por
+     faixa; flat devolve o original sem reconversão; se tocando, relança os
+     canais do ponto atual => sync). Aplicação com debounce 400 ms após soltar
+     o slider; nova música reseta o EQ (UI e player).
+[OK] Testes: test_eq 12/12 OK (+12dB@60Hz => 3,97x; -12dB@14kHz => 0,251x;
+     reset flat; EQ+velocidade 2x; clamp ±24 dB). Regressões: test_mix_unico,
+     test_remarcar, test_ui_fixes, test_nome_barra, test_15g, test_linhas_sincs
+     — todos OK.
+[OK] Exe rebuildado 15:54 (281 MB — mesmo tamanho, EQ é numpy puro);
+     headless OK (4 stems); GUI do exe sobe e fica rodando (2 processos).
+[OK] Commit + push.
+
+[RESPONDIDO] Slider de velocidade AO VIVO (sem travada): NÃO é possível com
+     a arquitetura atual (pygame toca buffers pré-computados; cada mudança de
+     velocidade reamostra a faixa inteira e relança os canais => micro-pausa).
+     Para ser ao vivo de verdade exigiria backend de streaming com callback
+     (sounddevice/ASIO) + reamostragem em tempo real — reescrita grande do
+     player. Mantido debounce de 220 ms (comportamento já aceito).
+[RESPONDIDO] Rust: ver resposta na conversa (exe menor, mas pesos do modelo
+     continuam necessários; demucs em Rust = reescrita massiva; não vale).
