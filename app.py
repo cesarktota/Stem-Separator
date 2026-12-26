@@ -171,6 +171,7 @@ class App(ctk.CTk):
         self._eq_sliders: list = []
         self._eq_lbls: list = []
         self._eq_aplicando_id = None
+        self._eq_ganhos_ult = [0.0] * 5
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -410,6 +411,7 @@ class App(ctk.CTk):
     # ---------------- configurações e ajuda ----------------
     def _abrir_configuracoes(self):
         win = ctk.CTkToplevel(self)
+        self._aplicar_icone_em(win)
         win.title("Configurações")
         win.geometry("440x380")
         win.resizable(False, False)
@@ -491,6 +493,7 @@ class App(ctk.CTk):
 
     def _abrir_ajuda(self):
         win = ctk.CTkToplevel(self)
+        self._aplicar_icone_em(win)
         win.title("Ajuda")
         win.geometry("640x520")
         win.transient(self)
@@ -576,8 +579,9 @@ class App(ctk.CTk):
         elif self.lbl_pct is not None:
             self.lbl_pct.configure(text=txt)
 
-    def _aplicar_icone_janela(self):
-        """Aplica o ícone gerado (icone.ico) à janela/barra de título."""
+    def _aplicar_icone_em(self, janela):
+        """Aplica o ícone do app (icone.ico) à barra de título de qualquer
+        janela (principal ou Toplevel: Equalizador, Configurações, Ajuda)."""
         icone = os.path.join(dir_base(), "icone.ico")
         if not os.path.exists(icone):
             try:
@@ -585,14 +589,18 @@ class App(ctk.CTk):
             except Exception:
                 return
         try:
-            self.iconbitmap(icone)  # barra de título (Windows)
+            janela.iconbitmap(icone)  # barra de título (Windows)
         except Exception:
             try:
                 from PIL import Image, ImageTk
                 img = ImageTk.PhotoImage(file=icone)
-                self.iconphoto(True, img)
+                janela.iconphoto(True, img)
             except Exception:
                 pass
+
+    def _aplicar_icone_janela(self):
+        """Aplica o ícone gerado (icone.ico) à janela principal."""
+        self._aplicar_icone_em(self)
 
     def _info_hardware(self):
         ok, nome = detectar_gpu_torch()
@@ -672,6 +680,7 @@ class App(ctk.CTk):
             return
         for nome, caminho in stems:
             self._adicionar_stem(nome, caminho)
+        self._atualizar_capas_stems()  # fatia a capa entre as linhas de stems
         if self.player and stems:
             self.player.set_stems([c for _, c in stems])
             self.faixa_lbl.set(f"🔊 {len(stems)} stems — prontos")
@@ -698,9 +707,9 @@ class App(ctk.CTk):
         stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None, "led": None}
         self.stems.append(stem)
 
-        # A marca d'água (capa do MP3) é desenhada DENTRO do canvas de cada
-        # waveform (CTk não tem transparência real entre widgets — ver
-        # waveform_canvas.py::_desenhar_capa).
+        # A capa do MP3 vira UMA imagem única de fundo da área de stems:
+        # cada linha exibe sua fatia vertical (_atualizar_capas_stems fatia
+        # a mesma imagem entre as linhas => visualmente é uma capa só).
         linha = ctk.CTkFrame(self.frame_stems, fg_color="transparent")
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(3, weight=1)
@@ -722,8 +731,6 @@ class App(ctk.CTk):
         stem["led"] = led
         wave = WaveformArea(linha, height=48, on_seek=self._seek)
         wave.grid(row=0, column=3, sticky="nsew", padx=4, pady=6)
-        if self._capa_img is not None:
-            wave.definir_capa(self._capa_img)
         self._todos_waves.append(wave)
         stem["wave"] = wave
         # Volume individual deste stem (AO VIVO, sem pausas). Rótulo "Vol" bem
@@ -826,6 +833,15 @@ class App(ctk.CTk):
     def _tick_player(self):
         """Atualiza tempo/waveform ~10x por segundo."""
         p = self.player
+        # Resultado do equalizador (thread de fundo) pronto? Aplica no thread
+        # principal aqui (troca amostras + relança canais se estiver tocando).
+        if p is not None:
+            res_eq = p.eq_resultado_pendente
+            if res_eq is not None:
+                try:
+                    p.aplicar_resultado_eq(res_eq, getattr(self, "_eq_ganhos_ult", [0.0] * 5))
+                except Exception:
+                    pass
         if p and p.ativo:
             pos = p.posicao()
             dur = p.duracao
@@ -920,20 +936,30 @@ class App(ctk.CTk):
 
     # ---------------- capa do MP3 como marca d'água ----------------
     def _carregar_capa(self, caminho: str):
-        """Extrai a capa embutida do MP3 (se houver) para usar como marca d'água."""
+        """Extrai a capa embutida do MP3 (se houver)."""
         self._capa_img = None
         try:
             if caminho.lower().endswith(".mp3"):
                 self._capa_img = audio_utils.extrair_capa_mp3(caminho)
         except Exception:
             self._capa_img = None
-        # A capa vira marca d'água DENTRO do canvas do waveform principal
-        # (e de cada stem em _adicionar_stem). CTk não tem transparência real
-        # entre widgets, então desenhar "atrás" via lower() não funciona.
+        # A capa vira UMA imagem única de fundo da área de stems: cada linha
+        # mostra sua fatia vertical (_atualizar_capas_stems). O waveform
+        # principal inferior NÃO exibe a capa (evita repetição).
 
-        if self._capa_img is not None:
+    def _atualizar_capas_stems(self):
+        """Fatia a capa do MP3 entre as linhas de stems: a linha i exibe a
+        faixa [i/N, (i+1)/N] da imagem — somadas, formam UMA capa só,
+        ocupando todo o fundo da área de stems (sem repetição)."""
+        n = len(self.stems)
+        if n <= 0 or self._capa_img is None:
+            return
+        for i, s in enumerate(self.stems):
+            wave = s.get("wave")
+            if wave is None:
+                continue
             try:
-                self.wave.definir_capa(self._capa_img)
+                wave.definir_capa(self._capa_img, (i / n, (i + 1) / n))
             except Exception:
                 pass
 
@@ -949,6 +975,7 @@ class App(ctk.CTk):
                 pass
         win = ctk.CTkToplevel(self)
         self._eq_win = win
+        self._aplicar_icone_em(win)
         win.title("🎚️  Equalizador")
         win.resizable(False, False)
         win.transient(self)
@@ -1002,7 +1029,10 @@ class App(ctk.CTk):
             return
         try:
             ganhos = [float(s.get()) for s in self._eq_sliders]
-            self.player.aplicar_eq(ganhos)
+            self._eq_ganhos_ult = ganhos
+            # Caminho ASSÍNCRONO: a filtragem roda em thread de fundo e o
+            # resultado é aplicado pelo _tick_player — a UI nunca trava.
+            self.player.solicitar_eq(ganhos)
             n_atv = sum(1 for g in ganhos if abs(g) >= 1e-3)
             self.status_var.set(
                 f"🎚️ Equalizador: {n_atv} banda(s) ajustada(s)" if n_atv

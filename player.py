@@ -15,6 +15,7 @@ canal SDL — isso causava uma micro-pausa a cada mudança (o slider do volume
 virava uma pausa várias vezes por segundo). Canais separados com set_volume
 dão o mesmo mix (o SDL soma os canais) com controle ao vivo e sem pausas.
 """
+import threading
 import time
 
 import numpy as np
@@ -27,20 +28,25 @@ BANDAS_EQ_HZ = [60, 230, 910, 3600, 14000]
 
 
 def curva_eq(ganhos_db, sr, f, z=None, largura_oitavas=1.0):
-    """Resposta em magnitude (linear) de 5 filtros peaking RBJ nas frequências f.
+    """Wrapper de compatibilidade: avalia a curva de EQ nas frequências `f` (Hz)."""
+    f = np.asarray(f, dtype=np.float64)
+    w = 2.0 * np.pi * f / sr
+    return curva_eq_em_w(ganhos_db, w, largura_oitavas)
 
-    `z` opcional = e^{-j·2πf/sr} pré-computado (cache por tamanho de FFT).
-    Ganho 0 dB => curva 1 (flat). Sem scipy: numpy puro, exe não cresce."""
-    mag = np.ones(len(f), dtype=np.float64)
-    if z is None:
-        w = 2.0 * np.pi * np.asarray(f, dtype=np.float64) / sr
-        z = np.exp(-1j * w)
+
+def curva_eq_em_w(ganhos_db, w, largura_oitavas=1.0):
+    """Magnitude (linear) de 5 filtros peaking RBJ avaliada no eixo w=2πf/sr.
+
+    `w` é o vetor de frequências angulares (2π·f/sr). Ganho 0 dB => 1 (flat).
+    Sem scipy: numpy puro, exe não cresce."""
+    mag = np.ones(len(w), dtype=np.float64)
+    z = np.exp(-1j * w)
     z2 = z * z
     for f0, g in zip(BANDAS_EQ_HZ, ganhos_db):
         if abs(g) < 1e-3:
             continue
         A = 10.0 ** (g / 40.0)
-        w0 = 2.0 * np.pi * f0 / sr
+        w0 = 2.0 * np.pi * f0 / 44100.0  # w0 = 2π·f0/sr (radianos de amostra)
         s = np.sin(w0)
         alpha = s * np.sinh((np.log(2.0) / 2.0) * largura_oitavas * w0 / s)
         b0 = 1.0 + alpha * A
@@ -68,7 +74,13 @@ class Player:
         self._amostras_orig: list = []  # np.ndarray int16 por stem (SEM EQ — fonte)
         self._eq_db: list[float] = [0.0] * len(BANDAS_EQ_HZ)
         self._espectros_orig: list = []  # cache rfft(int16->float32) por stem
-        self._eq_cache_n = 0               # tamanho da FFT cacheada (z)
+        self._eq_cache_n = 0               # tamanho da FFT cacheada
+        self._eq_w = None                  # eixo angular 2πf/sr cacheado
+        self._eq_z = None                  # exp(-jw) cacheado
+        self._eq_lock = threading.Lock()
+        self._eq_pendente: list | None = None  # ganhos aguardando worker
+        self._eq_pronto: list | None = None    # resultado p/ o tick aplicar
+        self._eq_worker_ativo = False
         self.mudos: list[bool] = []   # True = stem desmarcado (volume 0)
         self._vols_stem: list[float] = []  # volume individual por stem (0..1)
         self._sons: list = []          # pygame.mixer.Sound por stem (ou None)
@@ -129,6 +141,10 @@ class Player:
         self._espectros_orig = []
         self._eq_db = [0.0] * len(BANDAS_EQ_HZ)
         self._eq_cache_n = 0
+        self._eq_w = None
+        self._eq_z = None
+        self._eq_pendente = None
+        self._eq_pronto = None
         self.mudos = []
         self._vols_stem = []
         self._sons = []
@@ -234,6 +250,15 @@ class Player:
                 pass
 
     # ---------------- equalizador (5 bandas) ----------------
+    def _eixo_eq(self, n: int):
+        """Cache do eixo angular w=2πf/sr e de z=exp(-jw) (1x por tamanho de FFT)."""
+        if self._eq_w is None or self._eq_cache_n != n:
+            f = np.fft.rfftfreq(n, d=1.0 / self.sr)
+            self._eq_w = 2.0 * np.pi * f / self.sr
+            self._eq_z = np.exp(-1j * self._eq_w)
+            self._eq_cache_n = n
+        return self._eq_w, self._eq_z
+
     def _garantir_espectro(self, i: int, n: int):
         """Cache do espectro rfft do stem original (calculado 1x por faixa)."""
         while len(self._espectros_orig) <= i:
@@ -241,10 +266,8 @@ class Player:
         if self._espectros_orig[i] is None and n > 0:
             x = self._amostras_orig[i].astype(np.float32)
             self._espectros_orig[i] = np.fft.rfft(x)
-        if self._eq_cache_n != n and n > 0:
-            self._eq_cache_n = n
 
-    def _eq_arr(self, i: int, ganhos):
+    def _eq_arr(self, i: int, ganhos, z=None):
         """Filtra o stem i no domínio da frequência: rfft(orig) * curva -> irfft."""
         pcm = self._amostras_orig[i]
         n = len(pcm)
@@ -252,16 +275,16 @@ class Player:
             return pcm
         self._garantir_espectro(i, n)
         X = self._espectros_orig[i]
-        f = np.fft.rfftfreq(n, d=1.0 / self.sr)
-        mag = curva_eq(ganhos, self.sr, f)
+        w, _z = self._eixo_eq(n)
+        mag = curva_eq_em_w(ganhos, w)
         Xeq = X * mag.astype(np.complex64)
         y = np.fft.irfft(Xeq, n=n)
         return (np.clip(y / 32768.0, -1.0, 1.0) * 32767.0).astype(np.int16)
 
     def aplicar_eq(self, ganhos_db):
-        """Aplica equalização de 5 bandas (ganho dB por banda) a TODOS os stems.
-        Se estiver tocando, relança os canais do ponto atual (todos juntos => sync).
-        Ganhos 0 dB em tudo devolve o áudio original sem reconversão."""
+        """Aplica equalização de 5 bandas (ganho dB por banda) a TODOS os stems
+        (caminho síncrono — usado por testes). Se estiver tocando, relança os
+        canais do ponto atual (todos juntos => sync)."""
         ganhos = [max(-24.0, min(24.0, float(g))) for g in ganhos_db]
         if len(ganhos) != len(BANDAS_EQ_HZ):
             return
@@ -273,6 +296,70 @@ class Player:
             self._amostras = list(self._amostras_orig)
         else:
             self._amostras = [self._eq_arr(i, ganhos) for i in range(len(self._amostras_orig))]
+        if self._t0 is not None:
+            self.iniciar(self.posicao())
+
+    # --- caminho assíncrono (UI nunca trava) ---
+    def solicitar_eq(self, ganhos_db):
+        """Agenda equalização em thread de fundo (a UI não trava). O resultado
+        chega em `eq_pronto` e o tick do app aplica via `aplicar_resultado_eq`."""
+        ganhos = [max(-24.0, min(24.0, float(g))) for g in ganhos_db]
+        if len(ganhos) != len(BANDAS_EQ_HZ):
+            return
+        with self._eq_lock:
+            self._eq_pendente = ganhos
+        if not self._eq_worker_ativo:
+            self._eq_worker_ativo = True
+            threading.Thread(target=self._worker_eq, daemon=True).start()
+
+    def _worker_eq(self):
+        try:
+            while True:
+                with self._eq_lock:
+                    g = self._eq_pendente
+                    self._eq_pendente = None
+                if g is None:
+                    break
+                flat = all(abs(x) < 1e-3 for x in g)
+                if flat:
+                    self._eq_pronto = list(self._amostras_orig)
+                    continue
+                # A curva depende só de (ganhos, n) — calcula 1x por tamanho de FFT
+                # e reaproveita entre os stems (todos da mesma faixa => mesmo n).
+                mags = {}
+                novas = []
+                for i in range(len(self._amostras_orig)):
+                    pcm = self._amostras_orig[i]
+                    n = len(pcm)
+                    if n == 0:
+                        novas.append(pcm)
+                        continue
+                    self._garantir_espectro(i, n)
+                    X = self._espectros_orig[i]
+                    if n not in mags:
+                        w = 2.0 * np.pi * np.fft.rfftfreq(n, d=1.0 / self.sr) / self.sr
+                        mags[n] = curva_eq_em_w(g, w).astype(np.complex64)
+                    Xeq = X * mags[n]
+                    y = np.fft.irfft(Xeq, n=n)
+                    novas.append((np.clip(y / 32768.0, -1.0, 1.0) * 32767.0).astype(np.int16))
+                self._eq_pronto = novas
+        finally:
+            self._eq_worker_ativo = False
+
+    @property
+    def eq_resultado_pendente(self):
+        """Resultado pronto (lista de arrays) ou None — consumido pelo tick."""
+        r = self._eq_pronto
+        if r is None:
+            return None
+        self._eq_pronto = None
+        return r
+
+    def aplicar_resultado_eq(self, novas_amostras, ganhos):
+        """Aplica (no thread principal) o resultado do worker: troca amostras e
+        relança os canais do ponto atual se estiver tocando (sync)."""
+        self._amostras = novas_amostras
+        self._eq_db = [max(-24.0, min(24.0, float(g))) for g in ganhos]
         if self._t0 is not None:
             self.iniciar(self.posicao())
 

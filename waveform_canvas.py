@@ -56,16 +56,23 @@ class WaveformArea(tk.Canvas):
         # do tema => a capa desenhada atrás das linhas fica escondida. Aqui a
         # capa é um item do PRÓPRIO canvas, logo abaixo das barras: sempre visível.)
         self._capa = None                  # PIL.Image RGB original (sem blend)
+        self._capa_banda = None            # (frac_ini, frac_fim) ou None = imagem toda
         self._capa_photo = None            # tk.PhotoImage em cache
-        self._capa_cache_key = None        # (w, h, bg) do cache
+        self._capa_cache_key = None        # (w, h, bg, banda) do cache
         self.bind("<Button-1>", self._ao_clique)
         self.bind("<B1-Motion>", self._ao_arrastar)
         self._placeholder()
 
     # ---------------- API pública ----------------
-    def definir_capa(self, img_pil):
-        """Recebe a capa do MP3 (PIL.Image RGB) como marca d'água de fundo."""
+    def definir_capa(self, img_pil, banda=None):
+        """Recebe a capa do MP3 (PIL.Image RGB) como marca d'água de fundo.
+
+        `banda` opcional = (frac_ini, frac_fim): a fração VERTICAL da imagem
+        que este canvas deve exibir (0..1). Usado para fatiar UMA única capa
+        entre as linhas de stems: cada linha mostra sua faixa e, juntas,
+        formam uma imagem só ocupando todo o fundo da área de stems."""
         self._capa = img_pil
+        self._capa_banda = banda
         self._capa_photo = None
         self._capa_cache_key = None
         if self._mins is not None:
@@ -195,14 +202,24 @@ class WaveformArea(tk.Canvas):
 
     def _desenhar_capa(self, w: int, h: int):
         """Desenha a capa (esticada, mesclada ao fundo do tema) como item do
-        FUNDO do canvas — abaixo das barras de waveform."""
+        FUNDO do canvas — abaixo das barras de waveform.
+
+        Com `banda` definida, exibe apenas a fatia vertical daquela faixa da
+        imagem (todas as fatias somadas = UMA capa única ocupando a área)."""
         if self._capa is None:
             return
         from PIL import Image
         bg = _PALETA["bg"]
-        key = (w, h, bg)
+        key = (w, h, bg, self._capa_banda)
         if self._capa_cache_key != key:
-            img = self._capa.resize((w, h), Image.LANCZOS)
+            img = self._capa
+            if self._capa_banda is not None:
+                f0, f1 = self._capa_banda
+                altura = img.height
+                y0 = max(0, min(altura - 1, int(f0 * altura)))
+                y1 = max(y0 + 1, min(altura, int(f1 * altura)))
+                img = img.crop((0, y0, img.width, y1))
+            img = img.resize((w, h), Image.LANCZOS)
             fondo = Image.new("RGB", img.size, bg)
             img = Image.blend(fondo, img, CAPA_ALPHA)
             buf = io.BytesIO()

@@ -527,3 +527,37 @@ exe MENOR (prioridade máxima), mantendo executável único.
      player. Mantido debounce de 220 ms (comportamento já aceito).
 [RESPONDIDO] Rust: ver resposta na conversa (exe menor, mas pesos do modelo
      continuam necessários; demucs em Rust = reescrita massiva; não vale).
+
+=== SESSÃO 17 — capa única global + EQ sem travar a UI + ícone nas janelas (26/12/2026) ===
+[PEDIDO DO USUÁRIO] (1) capa do MP3 como UMA imagem única atrás de tudo na
+    área dos stems (não repetida em cada waveform); (2) equalizador travava
+    ~10 s ("programa não está respondendo") ao mover sliders; (3) janela do
+    EQ mostrava o logo padrão do Python na barra de título.
+[OK] (1) CAPA ÚNICA: waveform_canvas.py::definir_capa(img, banda) aceita
+    banda=(frac_ini, frac_fim) — o canvas exibe só a fatia vertical daquela
+    faixa da imagem. app.py::_atualizar_capas_stems fatia a MESMA imagem
+    entre as N linhas de stem (linha i mostra [i/N,(i+1)/N]): somadas, as
+    fatias formam UMA capa única ocupando todo o fundo da área de stems,
+    sem repetição. O waveform principal inferior NÃO recebe mais a capa.
+    Teste: test_capa_visivel => 70.987 pixels azuis — OK; screenshot
+    confirma faixa contínua nos 4 stems.
+[OK] (2) EQ SEM TRAVAMENTO: player.py ganhou caminho ASSÍNCRONO —
+    solicitar_eq() agenda a filtragem em thread de fundo (worker); a curva
+    de 5 bandas é calculada 1x por tamanho de FFT e reaproveitada entre os
+    stems (antes: 5 bandas de ops complexas por stem, no thread da UI =>
+    ~10 s de travamento em faixas longas). _tick_player consome o resultado
+    pronto (eq_resultado_pendente) e aplica no thread principal (troca
+    amostras + relança canais se tocando => sync). Medido com 4 stems x
+    883k amostras: síncrono 0,34 s vs worker 0,18 s fora da UI; loop
+    principal continua girando durante o trabalho (9 ticks/50 ms).
+    Teste novo: _teste_ui/test_eq_async.py — async==sync, flat devolve
+    original, loop não trava — ASYNC_EQ_OK.
+[OK] (3) ÍCONE DO APP nas janelas internas: _aplicar_icone_em(janela)
+    (iconbitmap + fallback iconphoto) aplicado ao Equalizador, Configurações
+    e Ajuda (antes só a janela principal tinha o ícone; as Toplevels
+    mostravam a pluma padrão do Python).
+[OK] Regressões: test_eq, test_eq_async, test_linhas_sincs, test_mix_unico,
+    test_remarcar, test_ui_fixes, test_nome_barra, test_15g — todos OK.
+[OK] Rebuild do exe (281 MB — mesmo tamanho, nada novo embutido); teste
+     headless do exe: 4 stems gerados, zero download. GUI sobe e roda.
+[OK] Commit + push.
