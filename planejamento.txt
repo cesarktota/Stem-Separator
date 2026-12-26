@@ -475,10 +475,13 @@ exe MENOR (prioridade máxima), mantendo executável único.
      _limpar_stems reseta _todos_waves=[principal] (evita acumular waves
      destruídos) e _seek move as linhas imediatamente (mesmo pausado).
 [OK] Mini botão "1x" ao lado do texto da velocidade: volta a 1,0x com um clique.
-[OK] Capa do MP3 agora ESTICA para preencher todo o fundo da lista de stems
-     (place relwidth/relheight=1, re-render com throttle 350ms em resize,
-     re-mescla ao trocar tema claro/escuro).
+[OK] Capa do MP3 agora ESTICA para preencher todo o fundo da lista de stems.
+     BUGACHADO: CTk 6.0 não aceita width/height no place() (só no construtor)
+     => exceção engolida pelo try/except e a capa nunca aparecia (capa_lbl=None).
+     FIX: criar CTkLabel com width/height no construtor + place(x=0,y=0) e
+     lower(); re-render com throttle 350ms em resize; re-mescla ao trocar tema.
 [OK] Testes: novo test_linhas_sincs OK (frações idênticas nos 3 waves +
-     capa largura total); regressão (5 testes) OK.
-[OK] Exe rebuildado 00:30 (281 MB), headless OK (4 stems), GUI OK.
+     capa largura total); regressão (test_mix_unico, test_remarcar,
+     test_ui_fixes, test_nome_barra, test_15g) — todos OK.
+[OK] Exe rebuildado (~281 MB), headless OK (4 stems), GUI OK.
 [OK] Commit + push.

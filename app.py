@@ -164,6 +164,7 @@ class App(ctk.CTk):
         self._capa_img = None            # PIL.Image da capa do MP3 (se houver)
         self._capa_lbl = None            # label da marca d'água nos stems
         self._capa_resize_id = None      # throttle do resize da capa
+        self._capa_bind_ok = False        # bind de resize da capa já feito?
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -308,11 +309,12 @@ class App(ctk.CTk):
                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
         self.vel_txt_lbl.grid(row=0, column=1, sticky="e")
         # Mini botão "1x": volta a velocidade normal sem precisar acertar o meio
-        # do slider com o mouse
+        # do slider com o mouse. OBS: CTkSlider.set() NÃO dispara o command,
+        # então chamamos _vel_mudou explicitamente.
         btn_1x = ctk.CTkButton(vel_linha, text="1x", width=34, height=20,
                                font=ctk.CTkFont(size=10, weight="bold"),
                                fg_color="#1f538d", hover_color="#3a7ec8",
-                               command=lambda: self.vel_slider.set(0))
+                               command=self._vel_reset_1x)
         btn_1x.grid(row=0, column=2, padx=(4, 0))
         # Tooltip ao pairar sobre o slider de velocidade
         for wdg in (self.vel_slider, vel_linha):
@@ -687,7 +689,9 @@ class App(ctk.CTk):
         stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None, "led": None}
         self.stems.append(stem)
 
-        linha = ctk.CTkFrame(self.frame_stems)
+        # fg_color transparent: a marca d'água (capa do MP3) aparece atrás
+        # das linhas; os waveforms mantêm o fundo próprio do tema.
+        linha = ctk.CTkFrame(self.frame_stems, fg_color="transparent")
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(3, weight=1)
         # Coluna do rótulo com largura FIXA: garante que todos os canvases de
@@ -851,6 +855,11 @@ class App(ctk.CTk):
     def _fmt_vel(ratio: float) -> str:
         return f"{ratio:.2f}".replace(".", ",") + "x"
 
+    def _vel_reset_1x(self):
+        """Botão "1x": volta a velocidade para 1,0x (slider + estado + player)."""
+        self.vel_slider.set(0)
+        self._vel_mudou(0)
+
     def _vel_mudou(self, v):
         """Slider de velocidade: -2 => 0,5x, 0 => 1,0x, +2 => 2,0x (exponencial).
         Aplica no player com debounce (reamostrar tudo a cada tick travaria)."""
@@ -909,26 +918,50 @@ class App(ctk.CTk):
 
     def _aplicar_capa_fundo(self):
         """Desenha a capa (bem transparente, mesclada ao fundo do tema) ESTICADA
-        para preencher todo o fundo da lista de stems, atrás de tudo."""
+        para preencher toda a área de stems, ATRÁS das linhas (lower() garante
+        o empilhamento mesmo após recriações)."""
+        self._remover_capa_lbl()
+        if self._capa_img is None:
+            return
+        try:
+            self._garantir_bind_capa()
+            self._redesenhar_capa()
+        except Exception:
+            self._capa_lbl = None
+
+    def _remover_capa_lbl(self):
         if self._capa_lbl is not None:
             try:
                 self._capa_lbl.destroy()
             except Exception:
                 pass
             self._capa_lbl = None
-        if self._capa_img is None:
-            try:
-                self.frame_stems.unbind("<Configure>")
-            except Exception:
-                pass
-            self._capa_resize_id = None
+
+    def _garantir_bind_capa(self):
+        """Bind de resize com add=True (preserva os binds internos do CTk,
+        como o do scrollregion). Bind uma única vez."""
+        if self._capa_bind_ok:
             return
         try:
-            self._capa_resize_id = None
-            self.frame_stems.bind("<Configure>", self._capa_on_resize)
-            self._redesenhar_capa()
+            self.frame_stems.bind("<Configure>", self._capa_on_resize, add=True)
+            cv = getattr(self.frame_stems, "_parent_canvas", None)
+            if cv is not None:
+                cv.bind("<Configure>", self._capa_on_resize, add=True)
+            self._capa_bind_ok = True
         except Exception:
-            self._capa_lbl = None
+            pass
+
+    def _altura_viewport_stems(self):
+        """Altura visível da área de stems (a viewport do scroll, não o conteúdo)."""
+        try:
+            cv = getattr(self.frame_stems, "_parent_canvas", None)
+            if cv is not None:
+                h = cv.winfo_height()
+                if h > 10:
+                    return h
+        except Exception:
+            pass
+        return self.frame_stems.winfo_height()
 
     def _capa_on_resize(self, _event=None):
         """Re-estica a capa quando a janela muda de tamanho (com throttle)."""
@@ -940,30 +973,37 @@ class App(ctk.CTk):
         self._capa_resize_id = self.after(350, self._redesenhar_capa)
 
     def _redesenhar_capa(self):
-        """Cria/recria a label da capa esticada no tamanho atual do frame."""
+        """Cria/atualiza a label da capa esticada. Atualiza NO LUGAR (configure)
+        quando já existe, para não alterar a ordem de empilhamento."""
         self._capa_resize_id = None
-        if self._capa_lbl is not None:
-            try:
-                self._capa_lbl.destroy()
-            except Exception:
-                pass
-            self._capa_lbl = None
         if self._capa_img is None:
+            self._remover_capa_lbl()
             return
         try:
             from PIL import Image
             w = max(self.frame_stems.winfo_width(), 320)
-            h = max(self.frame_stems.winfo_height(), 180)
+            # Cobre a viewport E o conteúdo rolável (se houver muitos stems)
+            h = max(self._altura_viewport_stems(), self.frame_stems.winfo_height(), 180)
             # Estica (sem manter proporção) para preencher todo o fundo
             img = self._capa_img.resize((w, h), Image.LANCZOS)
             bg = "#101114" if self._tema_atual == "dark" else "#ececf1"
             fondo = Image.new("RGB", img.size, bg)
             img = Image.blend(fondo, img, 0.22)  # bem transparente
             cimg = ctk.CTkImage(light_image=img, dark_image=img, size=(w, h))
-            lbl = ctk.CTkLabel(self.frame_stems, image=cimg, text="", fg_color="transparent")
-            lbl.place(x=0, y=0, relwidth=1, relheight=1)
+            # CTk 6.0: width/height devem ir no construtor; place() não aceita.
+            # Recria a label (ordem de empilhamento volta ao final => lower()).
+            self._remover_capa_lbl()
+            lbl = ctk.CTkLabel(self.frame_stems, image=cimg, text="",
+                               fg_color="transparent", width=w, height=h)
             self._capa_lbl = lbl
+            try:
+                lbl.lower()  # fica atrás de todos os filhos (linhas dos stems)
+            except Exception:
+                pass
+            self._capa_lbl.place(x=0, y=0)
         except Exception:
+            if os.environ.get("STEM_DEBUG"):
+                import traceback; traceback.print_exc()
             self._capa_lbl = None
 
 
