@@ -434,7 +434,7 @@ exe MENOR (prioridade máxima), mantendo executável único.
      Piano/Outros); 'Vol' pequeno antes de cada slider; coalescer removido.
 [OK] Testes: test_mix_unico OK, test_remarcar OK (busy=True durante mudo,
      posicao continua avançando), test_ui_fixes OK, test_nome_barra OK.
-[>] PASSO: rebuild do exe + teste headless + commit/push
+[OK] Exe rebuildado 00:30 (281 MB), headless OK (4 stems), GUI OK.
 [OK] Exe rebuildado 01:43 (~281 MB), headless OK (4 stems, BPM 129), GUI OK.
 [OK] Commit + push.
 
@@ -465,5 +465,20 @@ exe MENOR (prioridade máxima), mantendo executável único.
     exponencial, nivel_rms som vs silencio, extracao de capa v2.3, mp3 sem
     tag => None); regressao: test_mix_unico, test_remarcar, test_ui_fixes,
     test_nome_barra — todos OK.
-[>] PASSO: rebuild do exe + teste headless + commit/push
+[OK] Exe rebuildado 00:30 (281 MB), headless OK (4 stems), GUI OK.
 [OK] Commit + push (main e09e80b).
+
+=== SESSAO 15h — correções pós-v1.0 (linhas dos stems, botão 1x, capa esticada) ===
+[OK] FIX: linhas laranja de posição dos waveforms dos stems não se moviam —
+     _tick_player só atualizava o wave principal (self.wave). Agora atualiza
+     TODOS em self._todos_waves (mesma fração => sempre alinhadas). Também
+     _limpar_stems reseta _todos_waves=[principal] (evita acumular waves
+     destruídos) e _seek move as linhas imediatamente (mesmo pausado).
+[OK] Mini botão "1x" ao lado do texto da velocidade: volta a 1,0x com um clique.
+[OK] Capa do MP3 agora ESTICA para preencher todo o fundo da lista de stems
+     (place relwidth/relheight=1, re-render com throttle 350ms em resize,
+     re-mescla ao trocar tema claro/escuro).
+[OK] Testes: novo test_linhas_sincs OK (frações idênticas nos 3 waves +
+     capa largura total); regressão (5 testes) OK.
+[OK] Exe rebuildado 00:30 (281 MB), headless OK (4 stems), GUI OK.
+[OK] Commit + push.

@@ -163,6 +163,7 @@ class App(ctk.CTk):
         self._vel_pendente = 1.0
         self._capa_img = None            # PIL.Image da capa do MP3 (se houver)
         self._capa_lbl = None            # label da marca d'água nos stems
+        self._capa_resize_id = None      # throttle do resize da capa
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -306,6 +307,13 @@ class App(ctk.CTk):
         self.vel_txt_lbl = ctk.CTkLabel(vel_linha, text="1,0x", width=42, anchor="e",
                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
         self.vel_txt_lbl.grid(row=0, column=1, sticky="e")
+        # Mini botão "1x": volta a velocidade normal sem precisar acertar o meio
+        # do slider com o mouse
+        btn_1x = ctk.CTkButton(vel_linha, text="1x", width=34, height=20,
+                               font=ctk.CTkFont(size=10, weight="bold"),
+                               fg_color="#1f538d", hover_color="#3a7ec8",
+                               command=lambda: self.vel_slider.set(0))
+        btn_1x.grid(row=0, column=2, padx=(4, 0))
         # Tooltip ao pairar sobre o slider de velocidade
         for wdg in (self.vel_slider, vel_linha):
             wdg.bind("<Enter>", self._vel_tooltip_show)
@@ -465,6 +473,9 @@ class App(ctk.CTk):
                 w.redesenhar_se_tem_dados()
             except Exception:
                 pass
+        # Re-mescla a capa com a nova cor de fundo do tema
+        if self._capa_img is not None:
+            self._aplicar_capa_fundo()
 
     def _abrir_ajuda(self):
         win = ctk.CTkToplevel(self)
@@ -665,6 +676,7 @@ class App(ctk.CTk):
         for w in self.frame_stems.winfo_children():
             w.destroy()
         self.stems = []
+        self._todos_waves = [self.wave]  # só o principal; os dos stems foram destruídos
         if self.player:
             self.player.set_stems([])
 
@@ -784,6 +796,16 @@ class App(ctk.CTk):
         if self.player and self.player.sons:
             self.player.seek(seg)
             self.btn_play.configure(text="⏸")
+            # Move a linha de posição de TODOS os waveforms imediatamente
+            # (mesmo pausado, sem esperar o próximo tick)
+            dur = self.player.duracao
+            if dur > 0:
+                frac = max(0.0, min(1.0, seg / dur))
+                for wv in self._todos_waves:
+                    try:
+                        wv.atualizar_frac(frac)
+                    except Exception:
+                        pass
 
     def _tick_player(self):
         """Atualiza tempo/waveform ~10x por segundo."""
@@ -793,7 +815,11 @@ class App(ctk.CTk):
             dur = p.duracao
             self.tempo_lbl.set(f"{fmt_tempo(pos)} / {fmt_tempo(dur) if dur > 0 else '--:--'}")
             frac = (pos / dur) if dur > 0 else 0.0  # mesma fração em tudo = linhas alinhadas
-            self.wave.atualizar_frac(frac)
+            for wv in self._todos_waves:
+                try:
+                    wv.atualizar_frac(frac)
+                except Exception:
+                    pass
             self._atualizar_leds(pos)
             if p.tocando and dur > 0 and pos >= dur - 0.05 and not p.som_ativo():
                 p.congelar_fim()
@@ -882,8 +908,40 @@ class App(ctk.CTk):
             self._capa_img = None
 
     def _aplicar_capa_fundo(self):
-        """Desenha a capa (bem transparente, mesclada ao fundo do tema) atrás
-        da lista de stems."""
+        """Desenha a capa (bem transparente, mesclada ao fundo do tema) ESTICADA
+        para preencher todo o fundo da lista de stems, atrás de tudo."""
+        if self._capa_lbl is not None:
+            try:
+                self._capa_lbl.destroy()
+            except Exception:
+                pass
+            self._capa_lbl = None
+        if self._capa_img is None:
+            try:
+                self.frame_stems.unbind("<Configure>")
+            except Exception:
+                pass
+            self._capa_resize_id = None
+            return
+        try:
+            self._capa_resize_id = None
+            self.frame_stems.bind("<Configure>", self._capa_on_resize)
+            self._redesenhar_capa()
+        except Exception:
+            self._capa_lbl = None
+
+    def _capa_on_resize(self, _event=None):
+        """Re-estica a capa quando a janela muda de tamanho (com throttle)."""
+        if self._capa_resize_id is not None:
+            try:
+                self.after_cancel(self._capa_resize_id)
+            except Exception:
+                pass
+        self._capa_resize_id = self.after(350, self._redesenhar_capa)
+
+    def _redesenhar_capa(self):
+        """Cria/recria a label da capa esticada no tamanho atual do frame."""
+        self._capa_resize_id = None
         if self._capa_lbl is not None:
             try:
                 self._capa_lbl.destroy()
@@ -894,14 +952,16 @@ class App(ctk.CTk):
             return
         try:
             from PIL import Image
-            img = self._capa_img.copy()
-            img.thumbnail((420, 420))
+            w = max(self.frame_stems.winfo_width(), 320)
+            h = max(self.frame_stems.winfo_height(), 180)
+            # Estica (sem manter proporção) para preencher todo o fundo
+            img = self._capa_img.resize((w, h), Image.LANCZOS)
             bg = "#101114" if self._tema_atual == "dark" else "#ececf1"
             fondo = Image.new("RGB", img.size, bg)
             img = Image.blend(fondo, img, 0.22)  # bem transparente
-            cimg = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            cimg = ctk.CTkImage(light_image=img, dark_image=img, size=(w, h))
             lbl = ctk.CTkLabel(self.frame_stems, image=cimg, text="", fg_color="transparent")
-            lbl.place(relx=0.5, rely=0.5, anchor="center")
+            lbl.place(x=0, y=0, relwidth=1, relheight=1)
             self._capa_lbl = lbl
         except Exception:
             self._capa_lbl = None
