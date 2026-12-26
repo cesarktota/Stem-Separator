@@ -466,3 +466,4 @@ exe MENOR (prioridade máxima), mantendo executável único.
     tag => None); regressao: test_mix_unico, test_remarcar, test_ui_fixes,
     test_nome_barra — todos OK.
 [>] PASSO: rebuild do exe + teste headless + commit/push
+[OK] Commit + push (main e09e80b).
