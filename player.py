@@ -39,6 +39,7 @@ class Player:
         self.sr: int = 44100
         self.duracao: float = 0.0
         self.volume: float = 0.8       # volume mestre
+        self._ratio: float = 1.0       # velocidade (1.0 = normal; 2.0 = dobro)
         self._seek_base: float = 0.0
         self._t0: float | None = None
         self._pausado: bool = False
@@ -78,7 +79,7 @@ class Player:
             return min(self._seek_base, self.duracao) if self.duracao else self._seek_base
         if self._pausado:
             return self._seek_base
-        pos = self._seek_base + (time.monotonic() - self._t0)
+        pos = self._seek_base + (time.monotonic() - self._t0) * self._ratio
         if self.duracao > 0:
             pos = min(pos, self.duracao)
         return pos
@@ -191,6 +192,52 @@ class Player:
             except Exception:
                 pass
 
+    # ---------------- velocidade ----------------
+    def _reamostrar(self, pcm, ratio: float):
+        """Reamostra (estilo fita/tape): ratio>1 = mais rápido (e mais agudo).
+        Mantém a posição em 'tempo da música original' para a UI."""
+        if abs(ratio - 1.0) < 1e-3:
+            return pcm
+        n = len(pcm)
+        if n == 0:
+            return pcm
+        idx = np.clip(np.arange(0, n, ratio, dtype=np.float64), 0, n - 1)
+        return np.interp(idx, np.arange(n, dtype=np.float64),
+                         pcm.astype(np.float64)).astype(np.int16)
+
+    def set_velocidade(self, ratio: float):
+        """Muda a velocidade da reprodução (1.0 = normal). Se estiver tocando,
+        relança do ponto atual (todos os canais reiniciam JUNTOS => sync)."""
+        ratio = max(0.25, min(4.0, float(ratio)))
+        if abs(ratio - self._ratio) < 1e-6:
+            return
+        pos = self.posicao()  # posição ANTES da mudança (tempo da música)
+        self._ratio = ratio
+        if self._t0 is not None:
+            self.iniciar(pos)
+
+    @property
+    def velocidade(self) -> float:
+        return self._ratio
+
+    def nivel_rms(self, i: int, pos_seg: float, janela: float = 0.08) -> float:
+        """RMS (0..1) do stem i em torno de pos_seg — usado pelos LEDs de
+        atividade. Janela padrão ~80ms; threshold de sensibilidade fica no app."""
+        try:
+            pcm = self._amostras[i]
+        except IndexError:
+            return 0.0
+        if len(pcm) == 0 or self.sr <= 0:
+            return 0.0
+        centro = int(pos_seg * self.sr)
+        meia = max(1, int(janela * self.sr / 2))
+        a = max(0, centro - meia)
+        b = min(len(pcm), centro + meia)
+        if b <= a:
+            return 0.0
+        x = pcm[a:b].astype(np.float32) / 32768.0
+        return float(np.sqrt(np.mean(x * x)))
+
     # ---------------- controle ----------------
     def iniciar(self, start: float = 0.0):
         """Cria os canais de todos os stems e os inicia JUNTOS (loop fechado =>
@@ -201,11 +248,13 @@ class Player:
         start = max(0.0, float(start))
         if self.duracao > 0:
             start = min(start, max(0.0, self.duracao - 0.05))
-        i0 = int(start * self.sr)
+        # Com velocidade != 1, os dados são reamostrados; o offset no buffer
+        # reamostrado é start*sr/ratio (res[j] = original[j*ratio]).
+        i0 = int(start * self.sr / self._ratio) if self._ratio > 0 else 0
         novos = [None] * len(self._amostras)
         # 1) CRIA todos os Sounds primeiro (parte cara: copia buffers)
         for i, pcm in enumerate(self._amostras):
-            recorte = pcm[i0:]
+            recorte = self._reamostrar(pcm, self._ratio)[i0:]
             if len(recorte) == 0:
                 continue
             try:

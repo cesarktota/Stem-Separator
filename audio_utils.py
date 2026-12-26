@@ -240,3 +240,89 @@ def classificar_stem(nome: str) -> str:
     if any(k in n for k in ("bass", "baixo")):
         return "baixo"
     return "outros"
+
+
+def extrair_capa_mp3(caminho: str):
+    """Extrai a capa embutida (frame ID3v2 APIC) de um MP3.
+
+    Retorna um PIL.Image RGB ou None. Parser ID3v2 manual (sem dependências):
+    varre os frames do tag no início do arquivo e devolve a primeira imagem
+    encontrada. Arquivos sem tag ou sem APIC retornam None.
+    """
+    try:
+        from PIL import Image
+        import io
+        with open(caminho, "rb") as f:
+            cab = f.read(10)
+            if len(cab) < 10 or cab[:3] != b"ID3":
+                return None
+            ver = cab[3]
+            # size é synchsafe (7 bits por byte) no ID3v2
+            size = (cab[6] << 21) | (cab[7] << 14) | (cab[8] << 7) | cab[9]
+            flags = cab[5]
+            ext = (flags >> 6) & 1  # extended header presente?
+            tag = f.read(size)
+        if len(tag) < size:
+            return None
+        pos = 0
+        n = len(tag)
+        while pos + 10 <= n:
+            fid = tag[pos:pos + 4]
+            if fid[0] == 0:  # padding => fim dos frames
+                break
+            if ver >= 4:
+                fsz = (tag[pos + 4] << 21) | (tag[pos + 5] << 14) | (tag[pos + 6] << 7) | tag[pos + 7]
+            else:
+                fsz = int.from_bytes(tag[pos + 4:pos + 8], "big")
+            fflags = tag[pos + 8]
+            pos += 10
+            if fsz <= 0 or pos + fsz > n:
+                break
+            frame = tag[pos:pos + fsz]
+            pos += fsz
+            if fid == b"APIC":
+                img = _parse_apic(frame, ver)
+                if img is not None:
+                    try:
+                        im = Image.open(io.BytesIO(img)).convert("RGB")
+                        if im.width >= 32 and im.height >= 32:
+                            return im
+                    except Exception:
+                        pass
+        return None
+    except Exception:
+        return None
+
+
+def _parse_apic(frame: bytes, ver: int):
+    """Extrai os bytes da imagem de um frame APIC. Alguns encoders gravam a
+    imagem comprimida com zlib; tentamos descomprimir se o dado começar com
+    o magic 0x78."""
+    # encoding: 0=latin-1, 1=UTF-16 com BOM, 2=UTF-16BE, 3=UTF-8
+    enc = frame[0]
+    # MIME terminated by null (sempre latin-1/ascii)
+    i = frame.index(b"\x00", 1) if b"\x00" in frame[1:] else len(frame)
+    # mime = frame[1:i]  (não precisamos do MIME)
+    ptype = frame[i + 1] if i + 1 < len(frame) else 0
+    p = i + 2
+    # descrição: termina em null (1 ou 2 bytes conforme encoding)
+    if enc in (1, 2):
+        # UTF-16: procura por 0x0000 alignado
+        j = p
+        while j + 1 < len(frame):
+            if frame[j] == 0 and frame[j + 1] == 0:
+                break
+            j += 2
+        p = j + 2
+    else:
+        j = frame.find(b"\x00", p)
+        p = (j + 1) if j >= 0 else len(frame)
+    dados = frame[p:]
+    # alguns encoders gravam a imagem comprimida com zlib (magic 0x78)
+    if len(dados) >= 2 and dados[0] == 0x78:
+        try:
+            import zlib
+            dados = zlib.decompress(dados)
+        except Exception:
+            pass
+    return dados if dados else None

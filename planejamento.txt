@@ -441,3 +441,28 @@ exe MENOR (prioridade máxima), mantendo executável único.
 === v1.0 ===
 [OK] Decidido lancamento v1.0 (estavel para uso diario). Creditos de IA no README ja presentes.
 [OK] README: tamanho do exe corrigido (~281 MB). Notas de release em _releases/release_v1.0.md.
+
+=== SESSAO 15g — controle de velocidade + LEDs por stem + capa do MP3 ===
+[>] Pedido do usuario: (1) controle de velocidade na barra inferior (slider -2/+2,
+    inicio 0, tooltip com valor ex: "1,2x"); (2) LED por instrumento (bola cinza/
+    vermelha quando o stem faz som, com limiar de sensibilidade); (3) capa embutida
+    do MP3 como fundo dos stems, bem transparente.
+[OK] player.py: _ratio + _reamostrar (np.interp, estilo fita/tape — muda pitch
+    tambem; sem peso extra, sem librosa/rubberband); set_velocidade relanca do
+    ponto atual (todos os canais juntos => sync); nivel_rms(i, pos, janela=80ms)
+    para LEDs; posicao() multiplica elapsed pelo ratio.
+    Mapeamento: slider -2..+2 => ratio = 2^(v/2): -2=0,5x, 0=1,0x, +2=2,0x.
+[OK] audio_utils.py: extrair_capa_mp3 — parser ID3v2 manual (synchsafe, v2.3/
+    v2.4, frame APIC, zlib se magic 0x78); sem dependencias novas.
+[OK] app.py: slider de velocidade embaixo do Volume (canto inferior direito) +
+    label "Velocidade" + texto "1,0x" + tooltip ao pairar; debounce 220ms
+    (reamostragem e cara); reset para 1,0x ao abrir musica nova.
+    LED "●" por stem (coluna propria): acende #ff453a se RMS > LED_LIMIAR
+    (0.008 ~ -42 dBFS) e o canal nao esta mudo; cinza #3a3f4b senao.
+    Capa: blend PIL 22% sobre cor do tema, thumbnail 420px, place atras dos
+    stems (primeiro child de frame_stems apos _limpar_stems).
+[OK] Testes: novo test_15g OK (vel 1x/2x/0,5x com ganho correto, formula
+    exponencial, nivel_rms som vs silencio, extracao de capa v2.3, mp3 sem
+    tag => None); regressao: test_mix_unico, test_remarcar, test_ui_fixes,
+    test_nome_barra — todos OK.
+[>] PASSO: rebuild do exe + teste headless + commit/push

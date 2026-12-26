@@ -36,6 +36,9 @@ FORMATOS_SUPORTADOS = [
     ("Arquivos de áudio", "*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.wma"),
     ("Todos os arquivos", "*.*"),
 ]
+# Limiar de sensibilidade dos LEDs de atividade (RMS ~0,008 = ~-42 dBFS):
+# abaixo disso o "som" é ruído/resíduo e o LED fica apagado.
+LED_LIMIAR = 0.008
 DISPOSITIVOS = ["Automático", "Somente CPU", "GPU NVIDIA (CUDA)"]
 
 # Regex para extrair a porcentagem das barras de progresso do Demucs/tqdm,
@@ -156,6 +159,10 @@ class App(ctk.CTk):
         # stems carregados: lista de dicts {nome, caminho, var_incluir, cat}
         self.stems: list[dict] = []
         self._todos_waves: list = []
+        self._vel_aplicando_id = None   # debounce da velocidade
+        self._vel_pendente = 1.0
+        self._capa_img = None            # PIL.Image da capa do MP3 (se houver)
+        self._capa_lbl = None            # label da marca d'água nos stems
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -286,6 +293,24 @@ class App(ctk.CTk):
         self.vol_pct_lbl = ctk.CTkLabel(vol_linha, text="80%", width=38, anchor="e",
                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
         self.vol_pct_lbl.grid(row=0, column=1, sticky="e")
+
+        # --- Controle de velocidade (embaixo do volume) ---
+        ctk.CTkLabel(vol, text="Velocidade", text_color="gray",
+                     font=ctk.CTkFont(size=11)).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        vel_linha = ctk.CTkFrame(vol, fg_color="transparent")
+        vel_linha.grid(row=3, column=0, sticky="ew")
+        vel_linha.grid_columnconfigure(0, weight=1)
+        self.vel_slider = ctk.CTkSlider(vel_linha, from_=-2, to=2, command=self._vel_mudou)
+        self.vel_slider.set(0)
+        self.vel_slider.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.vel_txt_lbl = ctk.CTkLabel(vel_linha, text="1,0x", width=42, anchor="e",
+                                         font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
+        self.vel_txt_lbl.grid(row=0, column=1, sticky="e")
+        # Tooltip ao pairar sobre o slider de velocidade
+        for wdg in (self.vel_slider, vel_linha):
+            wdg.bind("<Enter>", self._vel_tooltip_show)
+            wdg.bind("<Leave>", self._vel_tooltip_hide)
+        self._vel_tip = None
         if self.player is None:
             self._log("AVISO: nenhum dispositivo de áudio disponível; reprodução desativada.")
 
@@ -295,6 +320,16 @@ class App(ctk.CTk):
         path = filedialog.askopenfilename(title="Escolha o arquivo de áudio", filetypes=FORMATOS_SUPORTADOS)
         if path:
             self.arquivo_entrada.set(path)
+            self._carregar_capa(path)  # capa embutida do MP3 vira marca d'água (se houver)
+            # música nova => velocidade volta a 1,0x
+            self._vel_pendente = 1.0
+            self.vel_slider.set(0)
+            self.vel_txt_lbl.configure(text=self._fmt_vel(1.0))
+            if self.player:
+                try:
+                    self.player.set_velocidade(1.0)
+                except Exception:
+                    pass
             self._pasta_custom = False
             self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
             self.bpm_var.set("BPM: analisando…")
@@ -609,6 +644,7 @@ class App(ctk.CTk):
     def _separacao_ok(self, stems, pasta):
         self._set_progresso(1.0)
         self._limpar_stems()
+        self._aplicar_capa_fundo()  # marca d'água fica atrás dos stems
         if not stems:
             self.status_var.set("⚠️  Nenhum stem encontrado.")
             return
@@ -636,12 +672,12 @@ class App(ctk.CTk):
         var = ctk.BooleanVar(value=True)  # padrão: todos selecionados (audíveis)
         cat = audio_utils.classificar_stem(nome)
         idx = len(self.stems)
-        stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None}
+        stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None, "led": None}
         self.stems.append(stem)
 
         linha = ctk.CTkFrame(self.frame_stems)
         linha.grid(sticky="ew", padx=4, pady=4)
-        linha.grid_columnconfigure(2, weight=1)
+        linha.grid_columnconfigure(3, weight=1)
         # Coluna do rótulo com largura FIXA: garante que todos os canvases de
         # waveform tenham exatamente a mesma largura => as linhas laranja de
         # posição ficam perfeitamente alinhadas entre os stems.
@@ -653,14 +689,19 @@ class App(ctk.CTk):
         ctk.CTkLabel(linha, text=f"🎵 {nome_stem_pt(nome)}", width=110, anchor="w",
                      font=ctk.CTkFont(size=12, weight="bold"), justify="left").grid(
             row=0, column=1, padx=6, pady=8, sticky="w")
+        # LED de atividade: acende (vermelho) quando o stem realmente faz som
+        led = ctk.CTkLabel(linha, text="●", width=18, text_color="#3a3f4b",
+                           font=ctk.CTkFont(size=13))
+        led.grid(row=0, column=2, padx=(0, 2), pady=8)
+        stem["led"] = led
         wave = WaveformArea(linha, height=48, on_seek=self._seek)
-        wave.grid(row=0, column=2, sticky="nsew", padx=4, pady=6)
+        wave.grid(row=0, column=3, sticky="nsew", padx=4, pady=6)
         self._todos_waves.append(wave)
         stem["wave"] = wave
         # Volume individual deste stem (AO VIVO, sem pausas). Rótulo "Vol" bem
         # pequeno antes do slider indica que ele controla volume.
         vol_box = ctk.CTkFrame(linha, fg_color="transparent")
-        vol_box.grid(row=0, column=3, padx=(6, 14), pady=8)
+        vol_box.grid(row=0, column=4, padx=(6, 14), pady=8)
         ctk.CTkLabel(vol_box, text="Vol", text_color="gray",
                      font=ctk.CTkFont(size=9)).grid(row=0, column=0, padx=(0, 2))
         vol_stem = ctk.CTkSlider(vol_box, from_=0, to=1, width=90,
@@ -753,15 +794,117 @@ class App(ctk.CTk):
             self.tempo_lbl.set(f"{fmt_tempo(pos)} / {fmt_tempo(dur) if dur > 0 else '--:--'}")
             frac = (pos / dur) if dur > 0 else 0.0  # mesma fração em tudo = linhas alinhadas
             self.wave.atualizar_frac(frac)
-            for s in self.stems:
-                if s.get("wave") is not None:
-                    s["wave"].atualizar_frac(frac)
+            self._atualizar_leds(pos)
             if p.tocando and dur > 0 and pos >= dur - 0.05 and not p.som_ativo():
                 p.congelar_fim()
                 self.btn_play.configure(text="▶")
         self.after(50, self._tick_player)
 
+    def _atualizar_leds(self, pos: float):
+        """LED de atividade por stem: acende em vermelho quando o stem faz
+        som de verdade (RMS acima do limiar de sensibilidade)."""
+        p = self.player
+        ligar = bool(p and p.tocando and p.ativo)
+        for i, s in enumerate(self.stems):
+            led = s.get("led")
+            if led is None:
+                continue
+            ativo = False
+            if ligar and not p.mudos[i]:
+                try:
+                    ativo = p.nivel_rms(i, pos) > LED_LIMIAR
+                except Exception:
+                    ativo = False
+            try:
+                led.configure(text_color=("#ff453a" if ativo else "#3a3f4b"))
+            except Exception:
+                pass
 
+    # ---------------- velocidade ----------------
+    @staticmethod
+    def _fmt_vel(ratio: float) -> str:
+        return f"{ratio:.2f}".replace(".", ",") + "x"
+
+    def _vel_mudou(self, v):
+        """Slider de velocidade: -2 => 0,5x, 0 => 1,0x, +2 => 2,0x (exponencial).
+        Aplica no player com debounce (reamostrar tudo a cada tick travaria)."""
+        ratio = 2.0 ** (float(v) / 2.0)
+        self._vel_pendente = ratio
+        self.vel_txt_lbl.configure(text=self._fmt_vel(ratio))
+        if self._vel_tip is not None:
+            try:
+                self._vel_tip.winfo_children()[0].configure(text=self._fmt_vel(ratio))
+            except Exception:
+                pass
+        if self._vel_aplicando_id is not None:
+            self.after_cancel(self._vel_aplicando_id)
+        self._vel_aplicando_id = self.after(220, self._vel_aplicar)
+
+    def _vel_aplicar(self):
+        self._vel_aplicando_id = None
+        if self.player:
+            try:
+                self.player.set_velocidade(self._vel_pendente)
+            except Exception:
+                pass
+
+    def _vel_tooltip_show(self, _=None):
+        if self._vel_tip is not None:
+            return
+        tip = ctk.CTkToplevel(self)
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)
+        ctk.CTkLabel(tip, text=self._fmt_vel(self._vel_pendente),
+                     font=ctk.CTkFont(family="Consolas", size=12, weight="bold"),
+                     fg_color="#1f538d", text_color="#ffffff", corner_radius=6).pack(padx=10, pady=5)
+        tip.update_idletasks()
+        x = self.vel_slider.winfo_rootx() + self.vel_slider.winfo_width() // 2
+        y = self.vel_slider.winfo_rooty() - 44
+        tip.geometry(f"+{x - 40} {y}")
+        self._vel_tip = tip
+
+    def _vel_tooltip_hide(self, _=None):
+        if self._vel_tip is not None:
+            try:
+                self._vel_tip.destroy()
+            except Exception:
+                pass
+            self._vel_tip = None
+
+    # ---------------- capa do MP3 como marca d'água ----------------
+    def _carregar_capa(self, caminho: str):
+        """Extrai a capa embutida do MP3 (se houver) para usar de fundo dos stems."""
+        self._capa_img = None
+        try:
+            if caminho.lower().endswith(".mp3"):
+                self._capa_img = audio_utils.extrair_capa_mp3(caminho)
+        except Exception:
+            self._capa_img = None
+
+    def _aplicar_capa_fundo(self):
+        """Desenha a capa (bem transparente, mesclada ao fundo do tema) atrás
+        da lista de stems."""
+        if self._capa_lbl is not None:
+            try:
+                self._capa_lbl.destroy()
+            except Exception:
+                pass
+            self._capa_lbl = None
+        if self._capa_img is None:
+            return
+        try:
+            from PIL import Image
+            img = self._capa_img.copy()
+            img.thumbnail((420, 420))
+            bg = "#101114" if self._tema_atual == "dark" else "#ececf1"
+            fondo = Image.new("RGB", img.size, bg)
+            img = Image.blend(fondo, img, 0.22)  # bem transparente
+            cimg = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            lbl = ctk.CTkLabel(self.frame_stems, image=cimg, text="", fg_color="transparent")
+            lbl.place(relx=0.5, rely=0.5, anchor="center")
+            self._capa_lbl = lbl
+        except Exception:
+            self._capa_lbl = None
 
 
 class _QueueWriter:
