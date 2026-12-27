@@ -597,4 +597,6 @@ exe MENOR (prioridade máxima), mantendo executável único.
     regressão completa: test_capa_visivel, test_linhas_sincs, test_mix_unico,
     test_remarcar, test_ui_fixes, test_nome_barra, test_15g, test_eq,
     test_eq_async — TODOS OK.
-[ ] Rebuild do exe + teste headless + commit + push.
+[OK] Rebuild do exe (281 MB — mesmo tamanho); teste headless do exe: 4
+    stems gerados, zero download; GUI do exe sobe e roda (2 processos);
+    commit de88fee + push (main).
