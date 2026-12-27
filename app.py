@@ -11,6 +11,7 @@ Módulos auxiliares:
   - player.py: reprodução com seek/pause/posição
   - waveform_canvas.py: canvas da forma de onda
 """
+import io
 import os
 import re
 import sys
@@ -18,12 +19,14 @@ import threading
 import contextlib
 import traceback
 import time
+import tkinter as tk
 
 import customtkinter as ctk
 
 import audio_utils
 from player import Player
-from waveform_canvas import WaveformArea, define_paleta
+from waveform_canvas import (WaveformArea, define_paleta, tornar_vidrado,
+                             cor_vidro, cor_bg_atual)
 
 # ----------------------------------------------------------------------
 # Configuração
@@ -163,6 +166,7 @@ class App(ctk.CTk):
         # stems carregados: lista de dicts {nome, caminho, var_incluir, cat}
         self.stems: list[dict] = []
         self._todos_waves: list = []
+        self._linhas_stems: list = []   # tk.Frame das linhas (re-key ao trocar tema)
         self._vel_aplicando_id = None   # debounce da velocidade
         self._vel_pendente = 1.0
         self._capa_img = None            # PIL.Image da capa do MP3 (se houver)
@@ -269,6 +273,41 @@ class App(ctk.CTk):
         # Coluna com peso 1: faz cada linha de stem ocupar a largura TOTAL
         # (sem isso, o grid fica com a largura natural do conteúdo ~1/3 da tela).
         self.frame_stems.grid_columnconfigure(0, weight=1)
+        # O "vidro" do painel: o frame rolável fica transparente (color-key),
+        # então a capa ÚNICA desenhada no canvas de viewport (_parent_canvas)
+        # aparece atrás de tudo: nas linhas, nas folgas e na área vazia.
+        self._cv_painel = self.frame_stems._parent_canvas
+        try:
+            # corner_radius=0: o CTk gradeia o viewport com padx=corner_radius;
+            # sem isso sobra uma borda ao redor do painel.
+            self.frame_stems.configure(corner_radius=0)
+        except Exception:
+            pass
+        try:
+            # O frame-base do painel (o próprio CTkScrollableFrame é um
+            # tkinter.Frame) recebe a cor-chave e vira "vidrado": seus pixels
+            # ficam transparentes e a capa ÚNICA desenhada no viewport
+            # (_parent_canvas) aparece atrás de tudo. A cor-chave é a cor de
+            # fundo do TEMA (cor_vidro()): assim o anti-aliasing dos textos
+            # casa com pixels normais (sem franja). O frame PAI (_parent_frame)
+            # mantém a cor do tema — pintá-lo de cor-chave vazaria pela coluna
+            # da scrollbar.
+            tk.Frame.configure(self.frame_stems, bg=cor_vidro())
+            tornar_vidrado(self.frame_stems)
+        except Exception:
+            pass
+        # O viewport volta ao fundo do TEMA (não magenta): arquivos sem capa
+        # não podem mostrar o painel colorido. Re-aplicado a cada tema/capa.
+        try:
+            self._cv_painel.configure(bg=cor_bg_atual())
+        except Exception:
+            pass
+        # Cliques/scroll sobre pixels "vidrados" atravessam até o canvas de
+        # viewport: mapeamos para seek/scroll manualmente.
+        self._cv_painel.bind("<Button-1>", self._ao_clique_painel)
+        self._cv_painel.bind("<B1-Motion>", self._ao_clique_painel)
+        self._cv_painel.bind("<MouseWheel>", self._ao_scroll_painel)
+        self._cv_painel.bind("<Configure>", self._ao_redimensionar_painel)
 
         # --- Barra inferior: player completo ---
         player_bar = ctk.CTkFrame(self)
@@ -483,13 +522,29 @@ class App(ctk.CTk):
             define_paleta(bg="#181a20", barra="#3d4351", tocado="#3B8ED0",
                           linha="#f5a623", glow="#7a5210", mudo="#3a3f4b",
                           placeholder="#5a5f6c")
+        # define_paleta() atualizou a cor-chave (cor de fundo do tema). A troca
+        # de tema também repinta as camadas do painel rolável (o CTk reseta o
+        # bg do frame-base); re-aplica bg (= nova cor-chave) e a key no
+        # frame-base e em cada linha, para o painel continuar transparente
+        # revelando a capa atrás de tudo.
+        try:
+            tk.Frame.configure(self.frame_stems, bg=cor_vidro())
+            tornar_vidrado(self.frame_stems)
+        except Exception:
+            pass
+        for linha in self._linhas_stems:
+            try:
+                tk.Frame.configure(linha, bg=cor_vidro())
+                tornar_vidrado(linha)
+            except Exception:
+                pass
         for w in self._todos_waves:
             try:
                 w.redesenhar_se_tem_dados()
             except Exception:
                 pass
-        # A capa é re-mesclada automaticamente: cada waveform redesenha com a
-        # nova cor do tema (o blend usa a paleta atual como fundo).
+        # A capa do painel é re-mesclada com a nova cor do tema.
+        self._redesenhar_capa_painel()
 
     def _abrir_ajuda(self):
         win = ctk.CTkToplevel(self)
@@ -621,6 +676,9 @@ class App(ctk.CTk):
         if self.thread_sep and self.thread_sep.is_alive():
             self.status_var.set("⏳ Separação já em andamento…")
             return
+        # Garante que a capa do MP3 seja carregada mesmo se a separação for
+        # iniciada por outro caminho (ex.: campo de texto editado à mão).
+        self._carregar_capa(entrada)
 
         modelo = MODELOS[self.modelo_lbl.get()]
         if self._pasta_custom:
@@ -697,6 +755,7 @@ class App(ctk.CTk):
             w.destroy()
         self.stems = []
         self._todos_waves = [self.wave]  # só o principal; os dos stems foram destruídos
+        self._linhas_stems = []
         if self.player:
             self.player.set_stems([])
 
@@ -707,10 +766,12 @@ class App(ctk.CTk):
         stem = {"nome": nome, "caminho": caminho, "var": var, "cat": cat, "wave": None, "led": None}
         self.stems.append(stem)
 
-        # A capa do MP3 vira UMA imagem única de fundo da área de stems:
-        # cada linha exibe sua fatia vertical (_atualizar_capas_stems fatia
-        # a mesma imagem entre as linhas => visualmente é uma capa só).
-        linha = ctk.CTkFrame(self.frame_stems, fg_color="transparent")
+        # A capa do MP3 vira UMA imagem única de fundo de TODO o painel
+        # (desenhada no canvas de viewport); as linhas são "vidradas" para
+        # que ela apareça atrás dos retângulos dos waveforms.
+        linha = tk.Frame(self.frame_stems, bg=cor_vidro(), highlightthickness=0)
+        tornar_vidrado(linha)
+        self._linhas_stems.append(linha)
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(3, weight=1)
         # Coluna do rótulo com largura FIXA: garante que todos os canvases de
@@ -729,7 +790,7 @@ class App(ctk.CTk):
                            font=ctk.CTkFont(size=13))
         led.grid(row=0, column=2, padx=(0, 2), pady=8)
         stem["led"] = led
-        wave = WaveformArea(linha, height=48, on_seek=self._seek)
+        wave = WaveformArea(linha, height=48, on_seek=self._seek, vidro=True)
         wave.grid(row=0, column=3, sticky="nsew", padx=4, pady=6)
         self._todos_waves.append(wave)
         stem["wave"] = wave
@@ -943,25 +1004,81 @@ class App(ctk.CTk):
                 self._capa_img = audio_utils.extrair_capa_mp3(caminho)
         except Exception:
             self._capa_img = None
-        # A capa vira UMA imagem única de fundo da área de stems: cada linha
-        # mostra sua fatia vertical (_atualizar_capas_stems). O waveform
-        # principal inferior NÃO exibe a capa (evita repetição).
+        # A capa vira UMA imagem única de fundo de TODO o painel (atrás de
+        # tudo); o waveform principal inferior NÃO exibe a capa.
+        self._redesenhar_capa_painel()
 
     def _atualizar_capas_stems(self):
-        """Fatia a capa do MP3 entre as linhas de stems: a linha i exibe a
-        faixa [i/N, (i+1)/N] da imagem — somadas, formam UMA capa só,
-        ocupando todo o fundo da área de stems (sem repetição)."""
-        n = len(self.stems)
-        if n <= 0 or self._capa_img is None:
+        """(Re)desenha a capa ÚNICA como fundo de todo o painel de stems."""
+        self._redesenhar_capa_painel()
+
+    def _redesenhar_capa_painel(self):
+        """Desenha a capa do MP3 (esticada, mesclada ao tema) como item de
+        FUNDO do canvas de viewport do painel — UMA imagem atrás de tudo."""
+        cv = getattr(self, "_cv_painel", None)
+        if cv is None:
             return
-        for i, s in enumerate(self.stems):
-            wave = s.get("wave")
-            if wave is None:
-                continue
+        try:
+            cv.delete("capa_painel")
+        except Exception:
+            pass
+        # O viewport usa o fundo do TEMA (não a cor-chave magenta): garante
+        # também após trocas de tema, que repintam as camadas via CTk.
+        try:
+            cv.configure(bg=cor_bg_atual())
+        except Exception:
+            pass
+        if self._capa_img is None:
+            return
+        w = max(int(cv.winfo_width()), 1)
+        h = max(int(cv.winfo_height()), 1)
+        if w <= 4 or h <= 4:
+            return
+        try:
+            from PIL import Image
+            img = self._capa_img.resize((w, h), Image.LANCZOS)
+            fondo = Image.new("RGB", img.size, cor_bg_atual())
+            img = Image.blend(fondo, img, 0.22)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            photo = tk.PhotoImage(data=buf.getvalue())
+            cv.create_image(0, 0, anchor="nw", image=photo, tags="capa_painel")
+            self._capa_photo_painel = photo  # referência (Tk não reter foto solta)
+        except Exception:
+            pass
+
+    def _ao_redimensionar_painel(self, _=None):
+        if getattr(self, "_capa_redim_id", None) is not None:
             try:
-                wave.definir_capa(self._capa_img, (i / n, (i + 1) / n))
+                self.after_cancel(self._capa_redim_id)
             except Exception:
                 pass
+        self._capa_redim_id = self.after(150, self._redesenhar_capa_painel)
+
+    def _ao_scroll_painel(self, event):
+        # Pixels "vidrados" são click-through: o scroll da roda sobre as
+        # linhas chega aqui — repassa ao scroll do painel.
+        try:
+            self.frame_stems._parent_canvas.yview("scroll", int(-event.delta / 120), "units")
+        except Exception:
+            pass
+
+    def _ao_clique_painel(self, event):
+        # Clique/arraste sobre área vidrada ou vazia do painel => seek na
+        # linha correspondente (mesma função do clique no waveform).
+        p = self.player
+        if not (p and p.ativo and p.duracao > 0):
+            return
+        for s in self.stems:
+            wv = s.get("wave")
+            if wv is None:
+                continue
+            y0 = wv.winfo_rooty()
+            if y0 <= event.y_root <= y0 + max(1, wv.winfo_height()):
+                w = max(1, wv.winfo_width())
+                frac = max(0.0, min(1.0, (event.x_root - wv.winfo_rootx()) / w))
+                self._seek(frac * p.duracao)
+                return
 
     # ---------------- equalizador (5 bandas) ----------------
     def _abrir_equalizador(self):

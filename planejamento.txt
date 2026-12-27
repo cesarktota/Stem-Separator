@@ -561,3 +561,40 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [OK] Rebuild do exe (281 MB — mesmo tamanho, nada novo embutido); teste
      headless do exe: 4 stems gerados, zero download. GUI sobe e roda.
 [OK] Commit + push.
+
+=== SESSÃO 18-21 — capa ÚNICA como fundo de TODO o painel + franja magenta ===
+[PEDIDO DO USUÁRIO] "quero que o background fique no fundo, atrás dos retângulos
+    do waveform, ocupando tudo, o retângulo grande do stems separados" — a capa
+    do MP3 deve ser UMA imagem de fundo de TODO o painel (atrás de tudo, nas
+    folgas e na área vazia), não repetida/fatiada por waveform.
+[DIAGNÓSTICO 1] Causa raiz da capa "não aparecer": self.frame_stems.configure(bg=...)
+    levantava exceção (CTk não aceita bg) e o try/except engolia => o frame-base
+    nunca virava transparente => linhas opacas cobriam a capa.
+[FIX 1] corner_radius=0 no frame rolável (elimina anel de cantos); frame-base
+    tk.Frame.configure(bg=cor-chave) + tornar_vidrado => transparente; viewport
+    (_parent_canvas) volta ao fundo do TEMA (sem isso, mp3 SEM capa mostraria
+    painel colorido); re-aplicado a cada troca de tema (CTk reseta o bg).
+    Resultado: capa desenhada no viewport aparece atrás de tudo — test_capa_visivel
+    => 120.399 pixels azuis (capa preenche TODO o painel, sem anel/faixa lateral).
+[DIAGNÓSTICO 2] Franja rosa/magenta ao redor dos textos ("Baixo", "Vol") e
+    checkboxes: o anti-aliasing mescla a cor do texto com a cor-chave (magenta,
+    fora da paleta) => pixels rosa que não casam com a key => franja visível.
+    Confirmado: 390 pixels magenta no build novo; 0 nas capturas do usuário
+    (builds antigos não tinham o vidro nas linhas).
+[FIX 2 — RAIZ] A cor-chave agora É a cor de fundo do TEMA (dinâmica):
+    waveform_canvas._VIDRO = {hex, ref} + cor_vidro()/definir_cor_vidro();
+    define_paleta(bg=...) atualiza a key; tornar_vidrado usa a key atual;
+    WaveformArea(vidro) usa bg=cor_vidro(); redesenhar_se_tem_dados re-aplica
+    bg+key nos canvases vidro; _trocar_tema re-aplica bg+key no frame-base e em
+    cada linha (self._linhas_stems). Com fundo=key=cor do tema, o anti-aliasing
+    dos textos produz exatamente os pixels normais de texto => FRANJA ELIMINADA
+    (probe: 390 => 0 pixels magenta; texto branco limpo em 1x).
+[ROBUSTEZ] _iniciar_separacao agora chama _carregar_capa(entrada) mesmo quando
+    iniciada fora do diálogo de abrir (campo editado à mão/tests) — a capa nunca
+    fica de fora.
+[OK] Testes: test_sem_capa_e_tema OK (magenta 0 nas 4 fases: sem capa, tema
+    claro, com capa, claro+capa; capa visível após troca de arquivo);
+    regressão completa: test_capa_visivel, test_linhas_sincs, test_mix_unico,
+    test_remarcar, test_ui_fixes, test_nome_barra, test_15g, test_eq,
+    test_eq_async — TODOS OK.
+[ ] Rebuild do exe + teste headless + commit + push.

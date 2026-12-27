@@ -14,12 +14,62 @@ linhas de posição ficam perfeitamente alinhadas entre stems.
 Paleta de cores: define_paleta() permite alternar claro/escuro; cada
 canvas relê as cores a cada desenho.
 """
+import ctypes
 import io
 import os
+import sys
 import tkinter as tk
 
 N_COLUNAS = 800  # número fixo de blocos do waveform (barras escalam com a largura)
 CAPA_ALPHA = 0.22  # opacidade da capa do MP3 usada como marca d'água
+
+# Cor-chave usada para "vidrar" widgets (janela layered do Windows): os
+# pixels com essa cor ficam VERDADEIRAMENTE transparentes (click-through),
+# revelando a camada de trás (onde mora a capa única do painel).
+#
+# IMPORTANTE: a cor-chave acompanha a cor de fundo do TEMA (cor_vidro()).
+# O anti-aliasing de textos/controles mescla a cor do conteúdo com o fundo;
+# se o fundo fosse uma cor fora da paleta (ex.: magenta), as bordas dos
+# textos ficariam com franja rosa. Com fundo = cor do tema, o anti-aliasing
+# produz exatamente os pixels normais de texto e a franja desaparece.
+_VIDRO = {"hex": "#181a20", "ref": 0x00201A18}  # padrão = bg do tema escuro
+_GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
+_LWA_COLORKEY = 0x00000001
+
+
+def cor_vidro() -> str:
+    """Cor-chave atual (sempre igual ao fundo do tema)."""
+    return _VIDRO["hex"]
+
+
+def _hex_para_colorref(h: str) -> int:
+    h = h.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (b << 16) | (g << 8) | r  # COLORREF = 0x00BBGGRR
+
+
+def definir_cor_vidro(h: str) -> None:
+    """Atualiza a cor-chave (chamado por define_paleta ao trocar de tema)."""
+    _VIDRO["hex"] = h
+    _VIDRO["ref"] = _hex_para_colorref(h)
+
+
+def tornar_vidrado(widget) -> bool:
+    """Aplica transparência por color-key (Windows) ao HWND do widget.
+    Retorna True se aplicou. Em não-Windows ou falha, retorna False (o app
+    então mantém o fundo opaco — degradação silenciosa)."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = widget.winfo_id()
+        estilo = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+        user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, estilo | _WS_EX_LAYERED)
+        user32.SetLayeredWindowAttributes(hwnd, _VIDRO["ref"], 0, _LWA_COLORKEY)
+        return True
+    except Exception:
+        return False
 
 # Paleta ativa (o app ajusta ao trocar de tema com define_paleta())
 _PALETA = {
@@ -36,11 +86,25 @@ _PALETA = {
 def define_paleta(**kw):
     """Atualiza as cores do tema para todos os waveforms (chame e redesenhe)."""
     _PALETA.update(kw)
+    if "bg" in kw:
+        # A cor-chave do "vidro" segue o fundo do tema (sem franja de texto).
+        definir_cor_vidro(kw["bg"])
+
+
+def cor_bg_atual() -> str:
+    """Cor de fundo atual do tema (usada no blend da capa do painel)."""
+    return _PALETA["bg"]
 
 
 class WaveformArea(tk.Canvas):
-    def __init__(self, master, on_seek=None, bg=None, **kw):
-        super().__init__(master, bg=bg or _PALETA["bg"], highlightthickness=0, **kw)
+    def __init__(self, master, on_seek=None, bg=None, vidro=False, **kw):
+        self._vidro = False
+        _bg = cor_vidro() if vidro else (bg or _PALETA["bg"])
+        super().__init__(master, bg=_bg, highlightthickness=0, **kw)
+        if vidro:
+            # Fundo vira a cor-chave => pixels de fundo clicáveis-através,
+            # revelando a capa única desenhada no canvas do painel atrás.
+            self._vidro = tornar_vidrado(self)
         self.on_seek = on_seek
         self._mudo = False
         self._mins = None
@@ -115,10 +179,19 @@ class WaveformArea(tk.Canvas):
 
     def redesenhar_se_tem_dados(self):
         """Usado na troca de tema: atualiza o fundo e redesenha."""
-        try:
-            self.configure(bg=_PALETA["bg"])
-        except Exception:
-            pass
+        if self._vidro:
+            # O fundo do canvas vidro deve casar com a NOVA cor-chave (senão
+            # ele deixaria de ficar transparente); re-aplica a key também.
+            try:
+                self.configure(bg=cor_vidro())
+                tornar_vidrado(self)
+            except Exception:
+                pass
+        else:
+            try:
+                self.configure(bg=_PALETA["bg"])
+            except Exception:
+                pass
         if self._mins is not None:
             self._redesenhar()
 

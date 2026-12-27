@@ -15,3 +15,11 @@ stems_teste/saida_*
 stems/
 _upx/
 player.py.bak_antes_mix
+
+# Sondas/screenshots de debug descartáveis
+_teste_ui/probe_*.py
+_teste_ui/probe_*.png
+_teste_ui/tela_*.png
+_teste_ui/m6_*.png
+_teste_ui/debug_*.py
+_teste_ui/capa_extraida_16.png

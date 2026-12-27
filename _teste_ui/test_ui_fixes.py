@@ -68,7 +68,7 @@ def main():
         a.update_idletasks(); a.update()
         fs_w = a.frame_stems.winfo_width()
         linhas = [w for w in a.frame_stems.winfo_children()
-                  if w.__class__.__name__ == "CTkFrame"]
+                  if w.__class__.__name__ in ("CTkFrame", "Frame")]
         larguras = [l.winfo_width() for l in linhas]
         check("linhas de stem ~largura total",
               bool(larguras) and max(larguras) > fs_w * 0.85,
