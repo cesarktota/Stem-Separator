@@ -600,3 +600,29 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [OK] Rebuild do exe (281 MB — mesmo tamanho); teste headless do exe: 4
     stems gerados, zero download; GUI do exe sobe e roda (2 processos);
     commit de88fee + push (main).
+
+=== SESSÃO 22 — Pesquisa DeFormer (facebookresearch) — DECISÃO PENDENTE ===
+[PESQUISA] DeFormer (Meta): 12 stems, qualidade superior (MoisesDB: 4.40 dB cSDR
+    vs HTDemucs 2.10). DeFormer-S = 46M params, pesos 176 MB (CC-BY-NC 4.0).
+    Checkpoint baixado e verificado (SHA-256 ok) em pesos/deformer_s.pt.
+    Codigo de inferencia vendorado em deformer_sep/ (com callback de progresso).
+[PROBLEMA GRAVE] Forward em CPU e PATOLOGICAMENTE lento neste PC: 1 janela de
+    4s nao completou em 5+ min (esperado: segundos). Esgota a RAM -> Windows
+    troca para o SSD (ntoskrnl 100% disco) -> PC inteiro trava. Testes abortados.
+[IMPLICACAO] DeFormer em CPU puro inviavel para o publico-alvo do app (PCs sem
+    GPU NVIDIA / GPU AMD = prioridade maxima do usuario).
+[OPCOES POSTAS AO USUARIO]
+    (a) Desistir do DeFormer, manter HTDemucs  [recomendado se CPU inegociavel]
+    (b) Testar 1x na GPU (RTX 5070, torch cu128 do venv dev); se rapido, entra
+        como modelo OPCIONAL com aviso "requer GPU NVIDIA para ser pratico"
+    (c) Investigar causa da lentidao em CPU (nao recomendado; trava o PC)
+[STATUS] Aguardando decisao do usuario. Pendente: limpeza opcional
+    (deformer_sep/, pesos/deformer_s.pt, _deformer_src/) ou conclusao do teste GPU.
+[RESULTADO DO TESTE GPU 26/12] DeFormer-S estoura a VRAM: 1 janela de 4s exige
+    ~22 GB (arquitetura com atencao axial + 12 slots no batch); RTX 5070 tem 12 GB
+    => CUDA OOM. Em CPU o mesmo pedido vira paginacao (SSD 100%, PC trava).
+    DECISAO FINAL: DESCARTAR DeFormer. Motivos: (1) inviavel de memoria em PC
+    comum (GPU <=12GB e CPU), (2) licenca CC-BY-NC, (3) prioridades do usuario
+    (exe unico pequeno, roda em qualquer PC). App permanece com HTDemucs.
+[LIMPEZA] Removidos: deformer_sep/, _deformer_src/, pesos/deformer_s.pt.
+    Estado do app = v0.2+ (inalterado desde sessao 21, commits 9ccb71e+).
