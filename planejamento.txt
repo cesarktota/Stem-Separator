@@ -626,3 +626,21 @@ exe MENOR (prioridade máxima), mantendo executável único.
     (exe unico pequeno, roda em qualquer PC). App permanece com HTDemucs.
 [LIMPEZA] Removidos: deformer_sep/, _deformer_src/, pesos/deformer_s.pt.
     Estado do app = v0.2+ (inalterado desde sessao 21, commits 9ccb71e+).
+
+=== SESSÃO 23 — correções de layout (capa + largura dos stems) ===
+[PEDIDO 1] Capa do MP3 não deve esticar na horizontal; centralizar
+    (vertical pode esticar). [FIX] _redesenhar_capa_painel: agora redimensiona
+    preservando a proporção (nova largura = img.width * h / img.height), cola
+    centralizada horizontalmente num fundo (w,h) na cor do tema; laterais ficam
+    com a cor do tema. Véu 0.22 mantido.
+[PEDIDO 2] Stems separados voltaram a ficar só à esquerda da tela (regressão).
+    [RAIZ] app.py linha ~310: self._cv_painel.bind("<Configure>", ...) SEM
+    add="+" SUBSTITUIU o handler interno do CTkScrollableFrame
+    (_fit_frame_dimensions_to_canvas), que é o que estica o frame interno à
+    largura do canvas => frame interno ficava com largura 1 e as linhas
+    encolhiam. [FIX] bind(..., add="+") + comentário explicativo.
+[VERIFICAÇÃO] probe_largura4 (mainloop real): frame=1851, rows=[1843 x4],
+    waves=[1529 x4] => largura total OK. Regressão completa: test_linhas_sincs,
+    test_mix_unico, test_remarcar, test_ui_fixes, test_15g, test_eq,
+    test_eq_async, test_capa_visivel, test_nome_barra, test_sem_capa_e_tema
+    => TODOS OK.

@@ -307,7 +307,11 @@ class App(ctk.CTk):
         self._cv_painel.bind("<Button-1>", self._ao_clique_painel)
         self._cv_painel.bind("<B1-Motion>", self._ao_clique_painel)
         self._cv_painel.bind("<MouseWheel>", self._ao_scroll_painel)
-        self._cv_painel.bind("<Configure>", self._ao_redimensionar_painel)
+        # add="+" é OBRIGATÓRIO aqui: o CTkScrollableFrame usa <Configure> no
+        # canvas (_fit_frame_dimensions_to_canvas) para esticar o frame interno
+        # à largura total. bind() sem add="+" SUBSTITUI esse handler e as linhas
+        # de stems ficariam espremidas à esquerda (largura 1).
+        self._cv_painel.bind("<Configure>", self._ao_redimensionar_painel, add="+")
 
         # --- Barra inferior: player completo ---
         player_bar = ctk.CTkFrame(self)
@@ -1036,9 +1040,18 @@ class App(ctk.CTk):
             return
         try:
             from PIL import Image
-            img = self._capa_img.resize((w, h), Image.LANCZOS)
-            fondo = Image.new("RGB", img.size, cor_bg_atual())
-            img = Image.blend(fondo, img, 0.22)
+            # NÃO esticar na horizontal (pedido do usuário): preenche a altura
+            # do painel preservando a proporção e centraliza horizontalmente.
+            # As laterais ficam com a cor de fundo do tema.
+            new_w = max(1, round(self._capa_img.width * h / self._capa_img.height))
+            if new_w > w:
+                new_w = w  # capa mais larga que o painel: limita (raro)
+            img = self._capa_img.resize((new_w, h), Image.LANCZOS)
+            bg_img = Image.new("RGB", img.size, cor_bg_atual())
+            img = Image.blend(bg_img, img, 0.22)  # mesmo "véu" de antes
+            fondo = Image.new("RGB", (w, h), cor_bg_atual())
+            fondo.paste(img, ((w - new_w) // 2, 0))
+            img = fondo
             buf = io.BytesIO()
             img.save(buf, format="PNG")
             photo = tk.PhotoImage(data=buf.getvalue())
