@@ -61,6 +61,79 @@ def curva_eq_em_w(ganhos_db, w, largura_oitavas=1.0):
     return mag
 
 
+def _wsola(x: np.ndarray, rate: float) -> np.ndarray:
+    """Time-stretch WSOLA em numpy puro: muda a DURAÇÃO sem mudar o pitch.
+
+    `rate` > 1 => mais rápido (saída mais curta); rate < 1 => mais lento.
+    Algoritmo: frames de N amostras com janela Hann; cada frame de saída usa
+    hop fixo N/2 (domínio de saída => overlap 50% => reconstrução suave);
+    a posição de entrada de cada frame é procurada em ±W amostras maximizando
+    a correlação com o frame aceito anterior (continuidade de fase). Sem
+    scipy/librosa: o exe não cresce. Memória: loop por frame (FFT pequena),
+    acumuladores float32 => nada de matriz gigante de frames."""
+    x = np.asarray(x, dtype=np.float32)
+    n = len(x)
+    if n == 0:
+        return x
+    if abs(rate - 1.0) < 1e-4:
+        return x
+    N = 2048
+    W = N // 4                 # busca de continuidade ±N/4
+    A = N // 2                 # hop de saída (overlap 50%)
+    P = W + N                 # padding p/ frames iniciais/tails
+    xp = np.concatenate([np.zeros(P, np.float32), x,
+                         np.zeros(P + N, np.float32)])
+    L_out = max(1, int(round(n / rate)))
+    K = int(np.ceil((L_out + 2 * N) / A)) + 1
+    w = np.hanning(N + 1)[:-1].astype(np.float64)   # Hann periódica
+    # out precisa acomodar o último frame: posição (K-1)*A + N amostras.
+    out = np.zeros(K * A + N, np.float32)
+    wsum = np.zeros(K * A + N, np.float32)
+    M = 1 << int(np.ceil(np.log2(2 * W + N + 1)))
+    ref_prev = None
+    lim = len(xp) - N
+    for k in range(K):
+        o = k * A                                  # posição na saída
+        p = P + int(round(o * rate))                # centro na entrada
+        base = p if p < lim else lim
+        if base < 0:
+            base = 0
+        # Busca de continuidade: correlação com o frame aceito anterior.
+        if ref_prev is None:
+            d = 0
+        else:
+            c = xp[base - W: base + W + N].astype(np.float64)
+            C = np.fft.rfft(c, M)
+            R = np.fft.rfft(ref_prev, M)
+            corr = np.fft.irfft(C * np.conj(R), M)[: 2 * W + 1]
+            d = int(np.argmax(corr)) - W
+        base = base + d
+        if base < 0:
+            base = 0
+        elif base > lim:
+            base = lim
+        seg = xp[base: base + N].astype(np.float64)
+        out[o: o + N] += (w * seg).astype(np.float32)
+        wsum[o: o + N] += w.astype(np.float32)
+        ref_prev = seg.astype(np.float32)
+    res = out[:L_out]
+    ws = wsum[:L_out]
+    return res / np.maximum(ws, 0.01)
+
+
+def _resample_lin(pcm: np.ndarray, ratio: float) -> np.ndarray:
+    """Reamostra por interpolação linear (estilo fita): muda pitch+velocidade
+    JUNTOS. ratio>1 => mais curto e mais agudo. Usado pelo pitch (semitons)."""
+    if abs(ratio - 1.0) < 1e-4:
+        return np.asarray(pcm, dtype=np.float32)
+    n = len(pcm)
+    if n == 0:
+        return np.asarray(pcm, dtype=np.float32)
+    idx = np.clip(np.arange(0, n, ratio, dtype=np.float32), 0, n - 1)
+    return np.interp(idx, np.arange(n, dtype=np.float32),
+                     np.asarray(pcm, dtype=np.float32)).astype(np.float32)
+
+
 class Player:
     """Toca um conjunto de stems em canais SDL separados (sync + volume ao vivo)."""
 
@@ -78,7 +151,6 @@ class Player:
         self._eq_w = None                  # eixo angular 2πf/sr cacheado
         self._eq_z = None                  # exp(-jw) cacheado
         self._eq_lock = threading.Lock()
-        self._eq_pendente: list | None = None  # ganhos aguardando worker
         self._eq_pronto: list | None = None    # resultado p/ o tick aplicar
         self._eq_worker_ativo = False
         # Token de mudança de estado (iniciar/pausar/retomar/parar/velocidade):
@@ -92,6 +164,10 @@ class Player:
         self.duracao: float = 0.0
         self.volume: float = 0.8       # volume mestre
         self._ratio: float = 1.0       # velocidade (1.0 = normal; 2.0 = dobro)
+        self._pitch_alvo: float = 0.0  # deslocamento de tom (semitons)
+        self._vel_alvo: float = 1.0    # alvo de velocidade p/ o worker
+        self._ganhos_alvo: list = [0.0] * len(BANDAS_EQ_HZ)
+        self._pendente: tuple | None = None  # (ganhos, v, s) aguardando worker
         self._seek_base: float = 0.0
         self._t0: float | None = None
         self._pausado: bool = False
@@ -147,8 +223,12 @@ class Player:
         self._eq_cache_n = 0
         self._eq_w = None
         self._eq_z = None
-        self._eq_pendente = None
         self._eq_pronto = None
+        self._ratio = 1.0
+        self._vel_alvo = 1.0
+        self._pitch_alvo = 0.0
+        self._ganhos_alvo = [0.0] * len(BANDAS_EQ_HZ)
+        self._pendente = None
         self.mudos = []
         self._vols_stem = []
         self._sons = []
@@ -306,31 +386,14 @@ class Player:
     # --- caminho assíncrono (UI nunca trava) ---
     def solicitar_eq(self, ganhos_db):
         """Agenda equalização em thread de fundo (a UI não trava). O resultado
-        chega em `eq_pronto` e o tick do app aplica via `aplicar_resultado_eq`."""
+        chega em `eq_pronto` e o tick do app aplica via `aplicar_resultado_eq`.
+        O mesmo worker também regenera velocidade/pitch (WSOLA)."""
         ganhos = [max(-24.0, min(24.0, float(g))) for g in ganhos_db]
         if len(ganhos) != len(BANDAS_EQ_HZ):
             return
         with self._eq_lock:
-            self._eq_pendente = ganhos
-        if not self._eq_worker_ativo:
-            self._eq_worker_ativo = True
-            threading.Thread(target=self._worker_eq, daemon=True).start()
-
-    def _worker_eq(self):
-        try:
-            while True:
-                with self._eq_lock:
-                    g = self._eq_pendente
-                    self._eq_pendente = None
-                if g is None:
-                    break
-                flat = all(abs(x) < 1e-3 for x in g)
-                if flat:
-                    self._eq_pronto = list(self._amostras_orig)
-                    continue
-                self._eq_pronto = self._filtrar_stems(g)
-        finally:
-            self._eq_worker_ativo = False
+            self._ganhos_alvo = list(ganhos)
+        self._agendar_processamento()
 
     def _filtrar_stems(self, g):
         """Filtra todos os stems com a curva de EQ dada.
@@ -387,34 +450,106 @@ class Player:
     def eq_ativo(self) -> bool:
         return any(abs(g) >= 1e-3 for g in self._eq_db)
 
-    # ---------------- velocidade ----------------
+    # ---------------- velocidade / pitch ----------------
     def _reamostrar(self, pcm, ratio: float):
-        """Reamostra (estilo fita/tape): ratio>1 = mais rápido (e mais agudo).
-        Mantém a posição em 'tempo da música original' para a UI."""
-        if abs(ratio - 1.0) < 1e-3:
-            return pcm
-        n = len(pcm)
-        if n == 0:
-            return pcm
-        idx = np.clip(np.arange(0, n, ratio, dtype=np.float64), 0, n - 1)
-        return np.interp(idx, np.arange(n, dtype=np.float64),
-                         pcm.astype(np.float64)).astype(np.int16)
+        """Compatibilidade: reamostra por interpolação linear (fita)."""
+        return _resample_lin(pcm, ratio)
 
     def set_velocidade(self, ratio: float):
-        """Muda a velocidade da reprodução (1.0 = normal). Se estiver tocando,
-        relança do ponto atual (todos os canais reiniciam JUNTOS => sync)."""
+        """Velocidade da reprodução (1.0 = normal). O RELÓGIO (posição) muda na
+        hora; o buffer time-stretch (WSOLA, sem alterar pitch) é regenerado em
+        thread de fundo e aplicado pelo tick (sync entre stems mantido)."""
         ratio = max(0.25, min(4.0, float(ratio)))
         if abs(ratio - self._ratio) < 1e-6:
             return
-        pos = self.posicao()  # posição ANTES da mudança (tempo da música)
         self._ratio = ratio
+        self._vel_alvo = ratio
         self._versao_sync += 1
-        if self._t0 is not None:
-            self.iniciar(pos)
+        self._agendar_processamento()
+
+    def set_pitch(self, semitons: float):
+        """Deslocamento de TOM independente da velocidade: +/- semitons.
+        Implementação: resample(r) transpõe (e muda duração) e WSOLA(1/r)
+        devolve a duração original => pitch muda, velocidade NÃO."""
+        semitons = max(-24.0, min(24.0, float(semitons)))
+        if abs(semitons - self._pitch_alvo) < 1e-6:
+            return
+        self._pitch_alvo = semitons
+        self._versao_sync += 1
+        self._agendar_processamento()
 
     @property
     def velocidade(self) -> float:
         return self._ratio
+
+    @property
+    def pitch(self) -> float:
+        return self._pitch_alvo
+
+    def _processar_tempo(self, pcm, v: float, s: float):
+        """Cadena de tempo de UM stem: pitch (semitons) + velocidade (WSOLA).
+        Entrada int16 => saída int16. Caminho identity quando v=1 e s=0."""
+        pcm = np.asarray(pcm)
+        if len(pcm) == 0:
+            return pcm
+        r = 2.0 ** (float(s) / 12.0)
+        precisa = abs(r - 1.0) > 1e-4 or abs(float(v) - 1.0) > 1e-4
+        if not precisa:
+            return pcm
+        x = pcm.astype(np.float32) / 32767.0
+        if abs(r - 1.0) > 1e-4:
+            x = _resample_lin(x, r)
+        rate = float(v) / r
+        if abs(rate - 1.0) > 1e-4:
+            x = _wsola(x, rate)
+        x = np.asarray(x, dtype=np.float32)
+        if len(x) == 0:
+            return pcm
+        return (np.clip(x, -1.0, 1.0) * 32767.0).astype(np.int16)
+
+    def _agendar_processamento(self):
+        """Empilha o alvo atual (EQ+velocidade+pitch) e garante um worker."""
+        with self._eq_lock:
+            self._pendente = (list(self._ganhos_alvo), self._vel_alvo,
+                              self._pitch_alvo)
+            if not self._eq_worker_ativo:
+                self._eq_worker_ativo = True
+                threading.Thread(target=self._worker_proc, daemon=True).start()
+
+    def _worker_proc(self):
+        try:
+            while True:
+                with self._eq_lock:
+                    g = self._pendente
+                    self._pendente = None
+                if g is None:
+                    break
+                ganhos, v, s = g
+                flat = all(abs(x) < 1e-3 for x in ganhos)
+                base = list(self._amostras_orig)
+                if not flat:
+                    base = self._filtrar_stems(ganhos)
+                # WSOLA é o passo caro: paraleliza entre stems (2 workers).
+                n_st = len(base)
+                if n_st > 1:
+                    try:
+                        from concurrent.futures import ThreadPoolExecutor
+                        with ThreadPoolExecutor(max_workers=2) as ex:
+                            proc = list(ex.map(
+                                lambda p: self._processar_tempo(p, v, s), base))
+                    except Exception:
+                        proc = [self._processar_tempo(p, v, s) for p in base]
+                else:
+                    proc = [self._processar_tempo(p, v, s) for p in base]
+                self._eq_pronto = proc
+        finally:
+            with self._eq_lock:
+                self._eq_worker_ativo = False
+                # Se chegou pendência exatamente durante o encerramento,
+                # religa o worker (não perde o pedido).
+                if self._pendente is not None:
+                    self._eq_worker_ativo = True
+                    threading.Thread(target=self._worker_proc, daemon=True).start()
 
     def nivel_rms(self, i: int, pos_seg: float, janela: float = 0.08) -> float:
         """RMS (0..1) do stem i em torno de pos_seg — usado pelos LEDs de
@@ -425,7 +560,9 @@ class Player:
             return 0.0
         if len(pcm) == 0 or self.sr <= 0:
             return 0.0
-        centro = int(pos_seg * self.sr)
+        # pos_seg é tempo DA MÚSICA; o buffer tocado está na velocidade _ratio
+        # => índice no buffer = pos_seg * sr / _ratio.
+        centro = int(pos_seg * self.sr / max(self._ratio, 1e-6))
         meia = max(1, int(janela * self.sr / 2))
         a = max(0, centro - meia)
         b = min(len(pcm), centro + meia)
@@ -448,9 +585,11 @@ class Player:
         # reamostrado é start*sr/ratio (res[j] = original[j*ratio]).
         i0 = int(start * self.sr / self._ratio) if self._ratio > 0 else 0
         novos = [None] * len(self._amostras)
-        # 1) CRIA todos os Sounds primeiro (parte cara: copia buffers)
+        # 1) CRIA todos os Sounds primeiro (parte cara: copia buffers).
+        # OBS: os buffers em _amostras JÁ vêm time-stretchados (velocidade/pitch
+        # aplicados pelo worker) => aqui NÃO se reamostra mais nada.
         for i, pcm in enumerate(self._amostras):
-            recorte = self._reamostrar(pcm, self._ratio)[i0:]
+            recorte = pcm[i0:]
             if len(recorte) == 0:
                 continue
             try:

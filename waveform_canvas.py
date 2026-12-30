@@ -343,7 +343,7 @@ class WaveformArea(tk.Canvas):
         # de posição nas bordas (frac 0/1).
         cor_outline = _PALETA.get("outline")
         if cor_outline:
-            self.create_rectangle(0.5, 0.5, w - 0.5, h - 0.5,
-                                 outline=cor_outline, width=1, tags="outline")
+            self.create_rectangle(1.0, 1.0, w - 1.0, h - 1.0,
+                                 outline=cor_outline, width=2, tags="outline")
         self._idx_colorido = 0
         self._aplicar_frac()  # restaura posição/cores após redraw

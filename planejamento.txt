@@ -688,3 +688,43 @@ exe MENOR (prioridade máxima), mantendo executável único.
      GUI sobe e roda (2 processos). Commit 3712f48 + push (main).
 [!] PENDENTE de confirmação com o usuário: se "botão de pitch" era
     transposição de tom (semitons) de verdade — avisar na resposta final.
+
+=== SESSÃO 25 — bug modo claro, velocidade/pitch separados, EQ status interno, outline, v1.1 ===
+[PEDIDO DO USUÁRIO] (1) bug modo claro: nome dos stems e área dos volumes
+    com caixas pretas; (2) remover velocidade da página inicial (deixar só
+    no EQ); (3) slider de velocidade REAL (time-stretch sem pitch) + slider
+    de pitch SEPARADO; (4) mensagem de status do EQ dentro da janela do EQ;
+    (5) outline das ondas não visível; (6) release v1.1.
+[RAIZ modo claro] CTk 5.x captura _bg_color UMA vez na criação p/ widgets
+    fg_color="transparent" (master tk.Frame puro => string fixa). Na troca
+    de tema fica obsoleto => caixas pretas no claro. [FIX] _trocar_tema
+    percorre a árvore (self.winfo_children recursivo) e repinta todo CTk
+    marcado/com fg=="transparent" com cor_vidro() do novo tema; marcador
+    permanente no widget (_fix_fg_transparent) p/ trocas seguintes. Probe:
+    pretos 3830 -> 181 (resíduo = LEDs cinza intencionais).
+[VELOCIDADE REAL vs PITCH] player.py: _wsola() em numpy puro (WSOLA: frames
+    2048, Hann, hop saída N/2, busca ±N/4 por correlação FFT com o frame
+    aceito anterior) muda DURAÇÃO sem pitch; _resample_lin() transpõe
+    (pitch+velocidade juntos). _processar_tempo(pcm, v, s): resample(r=
+    2^(s/12)) + wsola(v/r) => pitch muda sem velocidade; velocidade usa só
+    wsola. Tudo via worker assíncrono existente (_worker_proc: pendente =
+    (ganhos, v, s)); aplicar_resultado_eq no _tick_player relança canais
+    JUNTOS (sync preservado). nivel_rms escala índice por _ratio (LEDs em
+    tempo de música). iniciar() já NÃO reamostra (buffers vêm prontos).
+    Bench 10,6M amostras: 0,36 s (rate=2) / 1,40 s (rate=0.5); peak ~500 MB.
+    test_wsola.py: duração ok; pitch confirmado em ÁUDIO REAL (corr log-env
+    0,976 round-trip / 0,999 single-pass / 0,980 cadeia +12st) — sinais
+    senoidais puros são caso degenerado p/ busca de continuidade (qualquer
+    lag alinhado em fase "casa" => vagueia); por isso o teste de pitch usa
+    o mp3 real.
+[UI] Barra inferior: só Volume (velocidade removida). Janela do EQ: status
+    interno (_eq_status_lbl no topo), linha Velocidade (-2..+2 exponencial,
+    botão 1x, BPM efetivo) e linha Pitch (-12..+12 st, botão 0). Ajuda
+    reescrita. Outline: width 2 + cores de contraste (#5d6675 claro /
+    #8b96ab escuro).
+[TESTES] test_wsola 0 falhas; regressão completa 10/10 (test_15g, test_eq,
+    test_eq_async, test_linhas_sincs, test_mix_unico, test_remarcar,
+    test_nome_barra, test_capa_visivel, test_sem_capa_e_tema, test_ui_fixes)
+    + probe_s24 atualizado (velocidade/pitch só no EQ) => PROBE_S24_OK.
+[DOC] ARQUITETURA.md criado (mapa de módulos/funções/fluxos) p/ acelerar
+    retomadas de contexto.

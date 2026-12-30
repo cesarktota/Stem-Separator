@@ -1,0 +1,15 @@
+pygame 2.6.1 (SDL 2.28.4, Python 3.13.18)
+Hello from the pygame community. https://www.pygame.org/contribute.html
+OK   curva flat (ganhos 0) => magnitude 1
+OK   +12 dB em 60 Hz => ~3.98x no centro (medido 3.97x)
+OK   longe da banda (10 kHz) => ~1x
+OK   -12 dB em 14 kHz => ~0.251x no centro (medido 0.251x)
+OK   set_stems carrega 1 stem
+OK   aplacar_eq +12dB@60Hz: amplitude 0.199 (esperado ~0.199)
+OK   reset flat devolve áudio original
+OK   aplacar_eq -12dB@60Hz: amplitude 0.0125 (esperado ~0.0126)
+OK   EQ + velocidade 2x sem erro
+OK   eq_ativo True após boost
+OK   set_stems reseta EQ para flat
+OK   ganhos clampados em ±24 dB
+EQ_OK
