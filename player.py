@@ -81,6 +81,10 @@ class Player:
         self._eq_pendente: list | None = None  # ganhos aguardando worker
         self._eq_pronto: list | None = None    # resultado p/ o tick aplicar
         self._eq_worker_ativo = False
+        # Token de mudança de estado (iniciar/pausar/retomar/parar/velocidade):
+        # o metrônomo compara com o valor anterior para saber a hora de
+        # re-ancorar o grade de batidas (sync com a música).
+        self._versao_sync: int = 0
         self.mudos: list[bool] = []   # True = stem desmarcado (volume 0)
         self._vols_stem: list[float] = []  # volume individual por stem (0..1)
         self._sons: list = []          # pygame.mixer.Sound por stem (ou None)
@@ -324,27 +328,43 @@ class Player:
                 if flat:
                     self._eq_pronto = list(self._amostras_orig)
                     continue
-                # A curva depende só de (ganhos, n) — calcula 1x por tamanho de FFT
-                # e reaproveita entre os stems (todos da mesma faixa => mesmo n).
-                mags = {}
-                novas = []
-                for i in range(len(self._amostras_orig)):
-                    pcm = self._amostras_orig[i]
-                    n = len(pcm)
-                    if n == 0:
-                        novas.append(pcm)
-                        continue
-                    self._garantir_espectro(i, n)
-                    X = self._espectros_orig[i]
-                    if n not in mags:
-                        w = 2.0 * np.pi * np.fft.rfftfreq(n, d=1.0 / self.sr) / self.sr
-                        mags[n] = curva_eq_em_w(g, w).astype(np.complex64)
-                    Xeq = X * mags[n]
-                    y = np.fft.irfft(Xeq, n=n)
-                    novas.append((np.clip(y / 32768.0, -1.0, 1.0) * 32767.0).astype(np.int16))
-                self._eq_pronto = novas
+                self._eq_pronto = self._filtrar_stems(g)
         finally:
             self._eq_worker_ativo = False
+
+    def _filtrar_stems(self, g):
+        """Filtra todos os stems com a curva de EQ dada.
+
+        Paralelo entre stems (ThreadPoolExecutor): o FFT do numpy libera parte
+        do GIL, o que dá ~1,5x em CPUs multicore — reduz a latência de aplicar
+        o EQ (>2s p/ ~1s numa faixa de 4 min com 6 stems). A curva depende só
+        de (ganhos, n): calcula 1x por tamanho de FFT e reaproveita entre os
+        stems (todos da mesma faixa => mesmo n)."""
+        mags: dict = {}
+
+        def filtrar_um(i: int):
+            pcm = self._amostras_orig[i]
+            n = len(pcm)
+            if n == 0:
+                return pcm
+            self._garantir_espectro(i, n)
+            X = self._espectros_orig[i]
+            if n not in mags:
+                w = 2.0 * np.pi * np.fft.rfftfreq(n, d=1.0 / self.sr) / self.sr
+                mags[n] = curva_eq_em_w(g, w).astype(np.complex64)
+            Xeq = X * mags[n]
+            y = np.fft.irfft(Xeq, n=n)
+            return (np.clip(y / 32768.0, -1.0, 1.0) * 32767.0).astype(np.int16)
+
+        n_stems = len(self._amostras_orig)
+        if n_stems <= 1:
+            return [filtrar_um(0)] if n_stems == 1 else []
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(6, n_stems)) as ex:
+                return list(ex.map(filtrar_um, range(n_stems)))
+        except Exception:
+            return [filtrar_um(i) for i in range(n_stems)]
 
     @property
     def eq_resultado_pendente(self):
@@ -388,6 +408,7 @@ class Player:
             return
         pos = self.posicao()  # posição ANTES da mudança (tempo da música)
         self._ratio = ratio
+        self._versao_sync += 1
         if self._t0 is not None:
             self.iniciar(pos)
 
@@ -449,12 +470,14 @@ class Player:
         self._seek_base = start
         self._t0 = time.monotonic()
         self._pausado = False
+        self._versao_sync += 1
 
     def pausar(self):
         if self._t0 is not None and not self._pausado:
             self._seek_base = self.posicao()
             self._t0 = None
             self._pausado = True
+            self._versao_sync += 1
             try:
                 pygame.mixer.pause()
             except Exception:
@@ -464,6 +487,7 @@ class Player:
         if self._pausado:
             self._pausado = False
             self._t0 = time.monotonic()
+            self._versao_sync += 1
             try:
                 pygame.mixer.unpause()
             except Exception:
@@ -475,6 +499,7 @@ class Player:
         self._t0 = None
         self._pausado = False
         self._seek_base = 0.0
+        self._versao_sync += 1
 
     def _parar_sons(self):
         try:
@@ -501,3 +526,55 @@ class Player:
         self._seek_base = self.duracao
         self._t0 = None
         self._pausado = False
+        self._versao_sync += 1
+
+    def ancora(self):
+        """(time.perf_counter(), posição atual em segundos de música).
+
+        Mapeamento para sync externo (metrônomo): o instante REAL de um tempo
+        musical m é  ancora[0] + (m - ancora[1]) / velocidade."""
+        return time.perf_counter(), self.posicao()
+
+    # ---------------- metrônomo ----------------
+    def criar_clique(self, freq: int):
+        """Gera um pygame.mixer.Sound de clique (batida de metrônomo) na
+        frequência dada, já no formato REAL do mixer (sr/canais). Sem peso
+        extra: o clique é sintetizado com numpy em ~1 ms."""
+        if not pygame.mixer.get_init():
+            return None
+        sr = self.sr if self.sr > 0 else 44100
+        dur = 0.035  # 35 ms: clique seco
+        n = max(1, int(sr * dur))
+        t = np.arange(n, dtype=np.float64) / sr
+        env = np.exp(-t * 130.0)             # decaimento rápido
+        atq = np.minimum(1.0, t / 0.0008)   # ataque de 0,8 ms (sem estalo)
+        x = np.sin(2.0 * np.pi * freq * t) * env * atq
+        pcm = (np.clip(x, -1.0, 1.0) * 23000.0).astype(np.int16)
+        try:
+            return pygame.mixer.Sound(buffer=self._para_formato_mixer(pcm))
+        except Exception:
+            return None
+
+    def tocar_clique(self, snd, vol: float = 0.9):
+        """Toca um clique numa linha do mixer livre (força se necessário).
+
+        O mixer tem MAX_STEMS+2 linhas e no máximo MAX_STEMS stems ocupam
+        linhas => sempre sobram linhas livres para o clique (sem roubar
+        nenhum canal da música)."""
+        if snd is None:
+            return
+        try:
+            snd.set_volume(max(0.0, min(1.0, vol)))
+        except Exception:
+            pass
+        try:
+            ch = pygame.mixer.find_channel(True)
+            if ch is not None:
+                ch.play(snd)
+                return
+        except Exception:
+            pass
+        try:
+            snd.play()
+        except Exception:
+            pass

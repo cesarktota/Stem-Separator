@@ -16,6 +16,9 @@ stems/
 _upx/
 player.py.bak_antes_mix
 
+# Saídas de teste descartáveis (_tmp/)
+_tmp/
+
 # Sondas/screenshots de debug descartáveis
 _teste_ui/probe_*.py
 _teste_ui/probe_*.png

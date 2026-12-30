@@ -176,6 +176,29 @@ class App(ctk.CTk):
         self._eq_lbls: list = []
         self._eq_aplicando_id = None
         self._eq_ganhos_ult = [0.0] * 5
+        # Velocidade: display de BPM efetivo (barra inferior + janela do EQ)
+        self._bpm_base = 0            # BPM detectado da música atual (0 = desconhecido)
+        self.bpm_vel_lbl = None      # label "BPM ≈ N" da barra inferior
+        self._eq_vel_slider = None   # controles de velocidade na janela do EQ
+        self._eq_vel_txt = None
+        self._eq_bpm_lbl = None
+        # Metrônomo
+        self._met_ativo = False
+        self._met_thread = None
+        self._met_bpm = 120
+        self._met_vol = 0.9
+        self._met_reanc = False
+        self._met_snd_norm = None
+        self._met_snd_accent = None
+        self._met_anc_r = 0.0
+        self._met_anc_m = 0.0
+        self._met_ratio = 1.0
+        self._met_prox = 0
+        self._met_win = None
+        self._met_bpm_slider = None
+        self._met_bpm_lbl = None
+        self._met_vol_lbl = None
+        self._met_btn = None
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -194,7 +217,7 @@ class App(ctk.CTk):
         # --- Barra de menus superior ---
         menu_bar = ctk.CTkFrame(self, corner_radius=0)
         menu_bar.grid(row=0, column=0, sticky="ew")
-        menu_bar.grid_columnconfigure(5, weight=1)
+        menu_bar.grid_columnconfigure(6, weight=1)
         ctk.CTkLabel(menu_bar, text="🎛️  Stem Separator",
                      font=ctk.CTkFont(size=17, weight="bold")).grid(
             row=0, column=0, padx=(16, 10), pady=8, sticky="w")
@@ -210,15 +233,19 @@ class App(ctk.CTk):
                       border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
                       command=self._abrir_equalizador).grid(
             row=0, column=3, padx=4, pady=8)
+        ctk.CTkButton(menu_bar, text="🥁  Metrônomo", fg_color="transparent",
+                      border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
+                      command=self._abrir_metronomo).grid(
+            row=0, column=4, padx=4, pady=8)
         ctk.CTkButton(menu_bar, text="❓  Ajuda", fg_color="transparent",
                       border_width=1, text_color=("#1a1a1a", "#DCE4EE"),
                       command=self._abrir_ajuda).grid(
-            row=0, column=4, padx=4, pady=8)
+            row=0, column=5, padx=4, pady=8)
         self.bpm_lbl = ctk.CTkLabel(menu_bar, textvariable=self.bpm_var,
                                      text_color="#4a9eff", font=ctk.CTkFont(weight="bold"))
-        self.bpm_lbl.grid(row=0, column=6, padx=(0, 10), sticky="e")
+        self.bpm_lbl.grid(row=0, column=7, padx=(0, 10), sticky="e")
         self.lbl_hw = ctk.CTkLabel(menu_bar, text="Hardware: …", text_color="gray")
-        self.lbl_hw.grid(row=0, column=7, padx=(0, 16), sticky="e")
+        self.lbl_hw.grid(row=0, column=8, padx=(0, 16), sticky="e")
 
         # --- Linha de progresso (carregamento/separação) ---
         prog_row = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
@@ -336,7 +363,7 @@ class App(ctk.CTk):
         self._todos_waves.append(self.wave)
         player_bar.grid_rowconfigure(0, weight=1)
 
-        vol = ctk.CTkFrame(player_bar, fg_color="transparent", width=150)
+        vol = ctk.CTkFrame(player_bar, fg_color="transparent", width=205)
         vol.grid(row=0, column=5, padx=(4, 14), pady=10)
         vol.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(vol, text="Volume", text_color="gray", font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="w")
@@ -351,8 +378,15 @@ class App(ctk.CTk):
         self.vol_pct_lbl.grid(row=0, column=1, sticky="e")
 
         # --- Controle de velocidade (embaixo do volume) ---
-        ctk.CTkLabel(vol, text="Velocidade", text_color="gray",
-                     font=ctk.CTkFont(size=11)).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        linha_vel = ctk.CTkFrame(vol, fg_color="transparent")
+        linha_vel.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        linha_vel.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(linha_vel, text="Velocidade", text_color="gray",
+                     font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="w")
+        # BPM efetivo (BPM detectado × velocidade) ao lado do slider:
+        self.bpm_vel_lbl = ctk.CTkLabel(linha_vel, text="BPM: —", text_color="#4a9eff",
+                                         font=ctk.CTkFont(size=11, weight="bold"))
+        self.bpm_vel_lbl.grid(row=0, column=1, sticky="e")
         vel_linha = ctk.CTkFrame(vol, fg_color="transparent")
         vel_linha.grid(row=3, column=0, sticky="ew")
         vel_linha.grid_columnconfigure(0, weight=1)
@@ -386,10 +420,8 @@ class App(ctk.CTk):
             self.arquivo_entrada.set(path)
             self._carregar_capa(path)  # capa embutida do MP3 vira marca d'água (se houver)
             self._eq_reset_ui()         # música nova => equalizador volta a 0 dB
-            # música nova => velocidade volta a 1,0x
-            self._vel_pendente = 1.0
-            self.vel_slider.set(0)
-            self.vel_txt_lbl.configure(text=self._fmt_vel(1.0))
+            # música nova => velocidade volta a 1,0x (todos os sliders)
+            self._vel_sync_ui(0)
             if self.player:
                 try:
                     self.player.set_velocidade(1.0)
@@ -398,6 +430,8 @@ class App(ctk.CTk):
             self._pasta_custom = False
             self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
             self.bpm_var.set("BPM: analisando…")
+            self._bpm_base = 0
+            self._atualizar_lbls_bpm()
             threading.Thread(target=self._calcular_bpm, args=(path,), daemon=True).start()
             # Separação automática ao abrir a música (sem botão Separar)
             self._iniciar_separacao()
@@ -409,9 +443,46 @@ class App(ctk.CTk):
         except Exception:
             bpm = 0
         if bpm:
-            self.after(0, lambda: self.bpm_var.set(f"BPM: ≈ {bpm}"))
+            self.after(0, lambda: self._definir_bpm(bpm))
         else:
-            self.after(0, lambda: self.bpm_var.set("BPM: —"))
+            self.after(0, lambda: self._definir_bpm(0))
+
+    def _definir_bpm(self, bpm: int):
+        """BPM detectado da música atual: atualiza menu + labels de velocidade
+        e sugere o novo BPM no metrônomo (se a janela estiver aberta)."""
+        self._bpm_base = int(bpm or 0)
+        self.bpm_var.set(f"BPM: ≈ {self._bpm_base}" if self._bpm_base else "BPM: —")
+        self._atualizar_lbls_bpm()
+        if self._met_win is not None and self._met_bpm_slider is not None:
+            try:
+                if self._met_win.winfo_exists():
+                    alvo = self._bpm_base if self._bpm_base else 120
+                    self._met_bpm = alvo
+                    self._met_bpm_slider.set(alvo)
+                    self._met_bpm_lbl.configure(text=f"{alvo} BPM")
+                    self._met_reanc = True
+            except Exception:
+                pass
+
+    def _txt_bpm_atual(self) -> str:
+        """Texto do display de BPM efetivo (BPM detectado × velocidade atual)."""
+        if self._bpm_base:
+            return f"BPM ≈ {max(1, round(self._bpm_base * self._vel_pendente))}"
+        return "BPM: —"
+
+    def _atualizar_lbls_bpm(self):
+        """Atualiza os displays de BPM efetivo (barra inferior + janela do EQ)."""
+        txt = self._txt_bpm_atual()
+        if self.bpm_vel_lbl is not None:
+            try:
+                self.bpm_vel_lbl.configure(text=txt)
+            except Exception:
+                pass
+        if self._eq_bpm_lbl is not None:
+            try:
+                self._eq_bpm_lbl.configure(text=txt)
+            except Exception:
+                pass
 
     def _escolher_pasta(self):
         from tkinter import filedialog
@@ -521,11 +592,11 @@ class App(ctk.CTk):
         if modo == "light":
             define_paleta(bg="#ececf1", barra="#7d8494", tocado="#2f7fd1",
                           linha="#d97706", glow="#f3ddb0", mudo="#c2c6cf",
-                          placeholder="#8a8f9c")
+                          placeholder="#8a8f9c", outline="#aab0bc")
         else:
             define_paleta(bg="#181a20", barra="#3d4351", tocado="#3B8ED0",
                           linha="#f5a623", glow="#7a5210", mudo="#3a3f4b",
-                          placeholder="#5a5f6c")
+                          placeholder="#5a5f6c", outline="#454c5c")
         # define_paleta() atualizou a cor-chave (cor de fundo do tema). A troca
         # de tema também repinta as camadas do painel rolável (o CTk reseta o
         # bg do frame-base); re-aplica bg (= nova cor-chave) e a key no
@@ -573,6 +644,11 @@ class App(ctk.CTk):
             "   todos os canais proporcionalmente).\n\n"
             "4. \"✅ Selecionar todos\" / \"⬜ Desmarcar todos\" fazem o mesmo\n"
             "   que marcar/desmarcar os checkboxes, de uma vez.\n\n"
+            "5. \"🥁 Metrônomo\" (menu superior): clique em \"Iniciar\" e as\n"
+            "   batidas tocam JUNTO com a música, no BPM ajustado (o BPM da\n"
+            "   música detectada é sugerido automaticamente). O slider\n"
+            "   \"Velocidade\" (barra inferior ou janela do Equalizador) muda\n"
+            "   a velocidade da faixa e mostra o BPM efetivo ao lado.\n\n"
             "CONFIGURAÇÕES\n"
             "─────────\n"
             "• Pasta de saída: padrão é <pasta do app>\\stems\\<música>\\<modelo>.\n"
@@ -905,6 +981,11 @@ class App(ctk.CTk):
             if res_eq is not None:
                 try:
                     p.aplicar_resultado_eq(res_eq, getattr(self, "_eq_ganhos_ult", [0.0] * 5))
+                    # Feedback real: o áudio JÁ está filtrado neste ponto.
+                    n_atv = sum(1 for g in self._eq_ganhos_ult if abs(g) >= 1e-3)
+                    self.status_var.set(
+                        f"🎚️ Equalizador aplicado: {n_atv} banda(s) ajustada(s)" if n_atv
+                        else "🎚️ Equalizador em 0 dB (flat)")
                 except Exception:
                     pass
         if p and p.ativo:
@@ -949,19 +1030,44 @@ class App(ctk.CTk):
         return f"{ratio:.2f}".replace(".", ",") + "x"
 
     def _vel_reset_1x(self):
-        """Botão "1x": volta a velocidade para 1,0x (slider + estado + player)."""
-        self.vel_slider.set(0)
+        """Botão "1x": volta a velocidade para 1,0x (todos os sliders)."""
         self._vel_mudou(0)
+
+    def _vel_sync_ui(self, v_slider):
+        """Espelha o slider de velocidade (-2..+2) em TODOS os widgets (barra
+        inferior + janela do EQ) e atualiza os labels de BPM efetivo.
+        CTkSlider.set() NÃO dispara command => chamar explicitamente."""
+        try:
+            self.vel_slider.set(v_slider)
+        except Exception:
+            pass
+        if self._eq_vel_slider is not None:
+            try:
+                self._eq_vel_slider.set(v_slider)
+            except Exception:
+                pass
+        ratio = 2.0 ** (float(v_slider) / 2.0)
+        self._vel_pendente = ratio
+        txt = self._fmt_vel(ratio)
+        try:
+            self.vel_txt_lbl.configure(text=txt)
+        except Exception:
+            pass
+        if self._eq_vel_txt is not None:
+            try:
+                self._eq_vel_txt.configure(text=txt)
+            except Exception:
+                pass
+        self._atualizar_lbls_bpm()
 
     def _vel_mudou(self, v):
         """Slider de velocidade: -2 => 0,5x, 0 => 1,0x, +2 => 2,0x (exponencial).
-        Aplica no player com debounce (reamostrar tudo a cada tick travaria)."""
-        ratio = 2.0 ** (float(v) / 2.0)
-        self._vel_pendente = ratio
-        self.vel_txt_lbl.configure(text=self._fmt_vel(ratio))
+        Aplica no player com debounce (reamostragem é cara). Os sliders da barra
+        inferior e da janela do EQ são o MESMO estado (sync em _vel_sync_ui)."""
+        self._vel_sync_ui(v)
         if self._vel_tip is not None:
             try:
-                self._vel_tip.winfo_children()[0].configure(text=self._fmt_vel(ratio))
+                self._vel_tip.winfo_children()[0].configure(text=self._fmt_vel(self._vel_pendente))
             except Exception:
                 pass
         if self._vel_aplicando_id is not None:
@@ -1128,19 +1234,47 @@ class App(ctk.CTk):
             lbl.grid(row=r, column=2, padx=(6, 14), pady=4, sticky="w")
             self._eq_sliders.append(sl)
             self._eq_lbls.append(lbl)
+        # --- Velocidade (mesmo estado do slider da barra inferior) ---
+        r_vel = len(BANDAS_EQ_UI) + 1
+        sep = ctk.CTkFrame(win, height=1, fg_color=("gray70", "gray30"))
+        sep.grid(row=r_vel, column=0, columnspan=3, sticky="ew", padx=14, pady=(8, 2))
+        vel_row = ctk.CTkFrame(win, fg_color="transparent")
+        vel_row.grid(row=r_vel + 1, column=0, columnspan=3,
+                     padx=14, pady=(2, 4), sticky="ew")
+        vel_row.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(vel_row, text="Velocidade", width=64, anchor="e",
+                     font=ctk.CTkFont(size=11)).grid(row=0, column=0, padx=(0, 6))
+        self._eq_vel_slider = ctk.CTkSlider(vel_row, from_=-2, to=2,
+                                            command=self._vel_mudou)
+        # Espelha o slider da barra inferior (set() não dispara command)
+        self._eq_vel_slider.set(self.vel_slider.get())
+        self._eq_vel_slider.grid(row=0, column=1, sticky="ew", padx=(0, 6))
+        self._eq_vel_txt = ctk.CTkLabel(vel_row, text=self._fmt_vel(self._vel_pendente),
+                                         width=42, anchor="w", text_color="gray",
+                                         font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
+        self._eq_vel_txt.grid(row=0, column=2)
+        ctk.CTkButton(vel_row, text="1x", width=34, height=20,
+                      font=ctk.CTkFont(size=10, weight="bold"),
+                      fg_color="#1f538d", hover_color="#3a7ec8",
+                      command=self._vel_reset_1x).grid(row=0, column=3, padx=(4, 0))
+        self._eq_bpm_lbl = ctk.CTkLabel(vel_row, text=self._txt_bpm_atual(), width=80,
+                                         anchor="w", text_color="#4a9eff",
+                                         font=ctk.CTkFont(size=11, weight="bold"))
+        self._eq_bpm_lbl.grid(row=0, column=4, padx=(6, 0))
         rodape = ctk.CTkFrame(win, fg_color="transparent")
-        rodape.grid(row=len(BANDAS_EQ_UI) + 1, column=0, columnspan=3,
+        rodape.grid(row=r_vel + 2, column=0, columnspan=3,
                     padx=14, pady=(8, 12), sticky="ew")
         rodape.grid_columnconfigure(0, weight=1)
         ctk.CTkButton(rodape, text="Reset", width=90,
                       command=self._eq_reset).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(rodape, text="Aplica ao áudio ~0,4 s após soltar o slider",
+        ctk.CTkLabel(rodape, text="Aplica ao áudio ao soltar o slider",
                      text_color="gray", font=ctk.CTkFont(size=10)
                      ).grid(row=0, column=1, columnspan=2, sticky="e")
         win.protocol("WM_DELETE_WINDOW", self._eq_fechar)
 
     def _eq_mudou(self, _valor=None):
-        """Atualiza os textos de dB e agenda a aplicação (debounce 400 ms)."""
+        """Atualiza os textos de dB e agenda a aplicação (debounce 120 ms —
+        curto o suficiente para parecer imediato ao soltar o slider)."""
         for r, lbl in enumerate(self._eq_lbls):
             try:
                 lbl.configure(text=self._fmt_db(self._eq_sliders[r].get()))
@@ -1151,7 +1285,7 @@ class App(ctk.CTk):
                 self.after_cancel(self._eq_aplicando_id)
             except Exception:
                 pass
-        self._eq_aplicando_id = self.after(400, self._eq_aplicar)
+        self._eq_aplicando_id = self.after(120, self._eq_aplicar)
 
     def _eq_aplicar(self):
         self._eq_aplicando_id = None
@@ -1164,9 +1298,11 @@ class App(ctk.CTk):
             # resultado é aplicado pelo _tick_player — a UI nunca trava.
             self.player.solicitar_eq(ganhos)
             n_atv = sum(1 for g in ganhos if abs(g) >= 1e-3)
+            # Feedback imediato: o status muda para "aplicado" no _tick_player
+            # quando o resultado do worker de fato chega (áudio já filtrado).
             self.status_var.set(
-                f"🎚️ Equalizador: {n_atv} banda(s) ajustada(s)" if n_atv
-                else "🎚️ Equalizador em 0 dB (flat)")
+                "⏳ Aplicando equalizador…" if n_atv
+                else "⏳ Equalizador em 0 dB…")
         except Exception:
             pass
 
@@ -1189,6 +1325,10 @@ class App(ctk.CTk):
             except Exception:
                 pass
             self._eq_win = None
+        # Janela fechada => referências dos controles de velocidade inválidas
+        self._eq_vel_slider = None
+        self._eq_vel_txt = None
+        self._eq_bpm_lbl = None
 
     def _eq_reset_ui(self):
         """Nova música => sliders da janela de EQ voltam a 0 dB (se aberta)."""
@@ -1206,6 +1346,191 @@ class App(ctk.CTk):
     @staticmethod
     def _fmt_db(v: float) -> str:
         return f"{v:+.1f}".replace(".", ",") + " dB"
+
+    # ---------------- metrônomo ----------------
+    def _abrir_metronomo(self):
+        """Janela de configuração do metrônomo: BPM (40–240), volume e
+        iniciar/parar. As batidas tocam JUNTO com a música em reprodução
+        (grade em tempo de música => acompanha o slider de velocidade)."""
+        if self._met_win is not None:
+            try:
+                if self._met_win.winfo_exists():
+                    self._met_win.lift()
+                    return
+            except Exception:
+                pass
+        win = ctk.CTkToplevel(self)
+        self._met_win = win
+        self._aplicar_icone_em(win)
+        win.title("🥁  Metrônomo")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(win, text="Metrônomo",
+                     font=ctk.CTkFont(size=14, weight="bold")
+                     ).grid(row=0, column=0, columnspan=3, padx=14, pady=(12, 6), sticky="w")
+        # BPM
+        ctk.CTkLabel(win, text="BPM", width=64, anchor="e",
+                     font=ctk.CTkFont(size=11)).grid(
+            row=1, column=0, padx=(14, 6), pady=4, sticky="e")
+        self._met_bpm_slider = ctk.CTkSlider(win, from_=40, to=240,
+                                              command=self._met_bpm_mudou)
+        self._met_bpm_slider.set(self._met_bpm)
+        self._met_bpm_slider.grid(row=1, column=1, padx=6, pady=4, sticky="ew")
+        self._met_bpm_lbl = ctk.CTkLabel(win, text=f"{self._met_bpm} BPM", width=80,
+                                          anchor="w", text_color="gray",
+                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
+        self._met_bpm_lbl.grid(row=1, column=2, padx=(6, 14), pady=4, sticky="w")
+        # Volume
+        ctk.CTkLabel(win, text="Volume", width=64, anchor="e",
+                     font=ctk.CTkFont(size=11)).grid(
+            row=2, column=0, padx=(14, 6), pady=4, sticky="e")
+        met_vol = ctk.CTkSlider(win, from_=0, to=1, command=self._met_vol_mudou)
+        met_vol.set(self._met_vol)
+        met_vol.grid(row=2, column=1, padx=6, pady=4, sticky="ew")
+        self._met_vol_lbl = ctk.CTkLabel(win, text=f"{int(round(self._met_vol * 100))}%",
+                                          width=80, anchor="w", text_color="gray",
+                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
+        self._met_vol_lbl.grid(row=2, column=2, padx=(6, 14), pady=4, sticky="w")
+        # Iniciar/parar + dica
+        rodape = ctk.CTkFrame(win, fg_color="transparent")
+        rodape.grid(row=3, column=0, columnspan=3, padx=14, pady=(10, 12), sticky="ew")
+        rodape.grid_columnconfigure(0, weight=1)
+        self._met_btn = ctk.CTkButton(rodape, text="▶  Iniciar", width=110,
+                                       fg_color="#1f538d", hover_color="#3a7ec8",
+                                       command=self._met_alternar)
+        self._met_btn.grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(rodape, text="Toca junto com a música em reprodução",
+                     text_color="gray", font=ctk.CTkFont(size=10)
+                     ).grid(row=0, column=1, columnspan=2, sticky="e")
+        win.protocol("WM_DELETE_WINDOW", self._met_fechar)
+
+    def _met_bpm_mudou(self, v):
+        self._met_bpm = int(round(float(v)))
+        try:
+            self._met_bpm_lbl.configure(text=f"{self._met_bpm} BPM")
+        except Exception:
+            pass
+        self._met_reanc = True  # novo BPM => grade recomeça do instante atual
+
+    def _met_vol_mudou(self, v):
+        self._met_vol = max(0.0, min(1.0, float(v)))
+        try:
+            self._met_vol_lbl.configure(text=f"{int(round(self._met_vol * 100))}%")
+        except Exception:
+            pass
+
+    def _met_alternar(self):
+        if self._met_ativo:
+            self._met_parar()
+        else:
+            self._met_iniciar()
+
+    def _met_iniciar(self):
+        if self._met_ativo:
+            return
+        # Sons de clique: agudo a cada 4 tempos (acento), grave nos demais.
+        # Regenerados a cada início => sempre no formato atual do mixer.
+        p = self.player
+        if p is not None:
+            try:
+                self._met_snd_norm = p.criar_clique(1000)
+                self._met_snd_accent = p.criar_clique(1500)
+            except Exception:
+                pass
+        self._met_ativo = True
+        self._met_reanc = True
+        if self._met_btn is not None:
+            try:
+                self._met_btn.configure(text="⏹  Parar", fg_color="#8a2f2f",
+                                        hover_color="#6e2525")
+            except Exception:
+                pass
+        if self._met_thread is None or not self._met_thread.is_alive():
+            self._met_thread = threading.Thread(target=self._met_loop, daemon=True)
+            self._met_thread.start()
+
+    def _met_parar(self):
+        self._met_ativo = False
+        if self._met_btn is not None:
+            try:
+                self._met_btn.configure(text="▶  Iniciar", fg_color="#1f538d",
+                                        hover_color="#3a7ec8")
+            except Exception:
+                pass
+
+    def _met_loop(self):
+        """Grade de batidas em TEMPO DE MÚSICA: o beat n toca no instante
+        musical n*(60/BPM). Com a música tocando, o grade é convertido para
+        tempo real (perf_counter) pela velocidade atual; sem música, roda em
+        tempo real puro. Re-ancora quando o estado da música muda
+        (_versao_sync) ou quando o BPM muda."""
+        import math
+        v_prev = None
+        toc_prev = None
+        while self._met_ativo:
+            p = self.player
+            v = int(getattr(p, "_versao_sync", 0)) if p is not None else 0
+            tocando = bool(p is not None and p.tocando)
+            if self._met_reanc or v != v_prev or tocando != toc_prev:
+                self._met_reanc = False
+                v_prev = v
+                toc_prev = tocando
+                if tocando and p is not None:
+                    self._met_anc_r = time.perf_counter()
+                    self._met_anc_m = p.posicao()
+                    self._met_ratio = max(0.05, p.velocidade)
+                    bd = 60.0 / max(1.0, float(self._met_bpm))
+                    self._met_prox = max(0, int(math.ceil(self._met_anc_m / bd)))
+                else:
+                    # Música parada: metrônomo em tempo real puro
+                    self._met_anc_r = time.perf_counter()
+                    self._met_anc_m = 0.0
+                    self._met_ratio = 1.0
+                    self._met_prox = 0
+            bd = 60.0 / max(1.0, float(self._met_bpm))
+            t_real = self._met_anc_r + (self._met_prox * bd - self._met_anc_m) / self._met_ratio
+            # Espera até a batida (sai do sono se o BPM mudar ou parar)
+            while self._met_ativo:
+                if self._met_reanc:
+                    break
+                restante = t_real - time.perf_counter()
+                if restante <= 0:
+                    break
+                time.sleep(min(restante, 0.2))
+            if not self._met_ativo:
+                break
+            # Atraso grande (>250 ms): pula o grade para não atropelar
+            if t_real - time.perf_counter() < -0.25:
+                agora_m = (self._met_anc_m +
+                           (time.perf_counter() - self._met_anc_r) * self._met_ratio)
+                self._met_prox = max(self._met_prox, int(math.ceil(agora_m / bd)))
+                continue
+            accent = (self._met_prox % 4 == 0)
+            snd = self._met_snd_accent if accent else self._met_snd_norm
+            self._met_tocar(snd)
+            self._met_prox += 1
+
+    def _met_tocar(self, snd):
+        p = self.player
+        if p is not None:
+            try:
+                p.tocar_clique(snd, self._met_vol)
+            except Exception:
+                pass
+
+    def _met_fechar(self):
+        self._met_parar()
+        if self._met_win is not None:
+            try:
+                self._met_win.destroy()
+            except Exception:
+                pass
+            self._met_win = None
+        self._met_bpm_slider = None
+        self._met_bpm_lbl = None
+        self._met_vol_lbl = None
+        self._met_btn = None
 
 
 class _QueueWriter:

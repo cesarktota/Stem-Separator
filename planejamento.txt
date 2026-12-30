@@ -1,6 +1,6 @@
 PLANEJAMENTO — App Separador de Stems (Windows)
 ====================================================
-Última atualização: 2026-12-24 (sessão 5 — em andamento)
+Última atualização: 2026-12-30 (sessão 24 — CONCLUÍDA)
 
 🔄 SESSÃO 5 — EMPACOTAR PESOS DOS MODELOS DENTRO DO .EXE
 ----------------------------------------------------------
@@ -644,3 +644,44 @@ exe MENOR (prioridade máxima), mantendo executável único.
     test_mix_unico, test_remarcar, test_ui_fixes, test_15g, test_eq,
     test_eq_async, test_capa_visivel, test_nome_barra, test_sem_capa_e_tema
     => TODOS OK.
+
+=== SESSÃO 24 — velocidade+pitch no EQ, EQ responsivo, outline, metrônomo ===
+[PEDIDO DO USUÁRIO] (1) "botão de pitch" dentro da janela do Equalizador;
+    (2) slider de velocidade da música (máx 2x, mín 0,5x, meio 1x, botão 1x)
+    COM BPM indicado ao lado; (3) EQ mais responsivo (hoje >2s para aplicar);
+    (4) outline nas ondas dos stems (não misturar com a capa de fundo;
+    NÃO alterar a capa); (5) novo botão de menu: METRÔNOMO (janela de
+    configuração, toca junto com a música, com ajuste de velocidade);
+    (6) DESLIGAR o computador no final (usuário autorizou explicitamente).
+[INTERPRETAÇÃO "pitch"] grep não achou nenhum controle de pitch no app; a
+    descrição do usuário ("máx 2x, mín 0,5x, meio 1x, botão 1x") é exatamente
+    o slider de velocidade JÁ EXISTENTE (resampling estilo fita muda pitch
+    junto). Decisão: levar o controle de velocidade PARA DENTRO da janela do EQ
+    (sincronizado com o da barra inferior) + display de BPM efetivo. Se o
+    usuário quiser transposição de tom (semitons) de verdade, avisar e avaliar.
+[OK] Velocidade no EQ: slider -2..+2 (0,5x..2x exponencial) espelhado com a
+    barra inferior (mesmo estado em _vel_sync_ui); botão 1x; label de velocidade
+    ("2,00x") e BPM EFETIVO (BPM base × velocidade) na barra inferior E na
+    janela do EQ. player.set_velocidade reamostra e relança todos os canais
+    JUNTOS (_versao_sync), mantendo sincronia entre stems.
+[OK] EQ responsivo: debounce 400→120 ms + worker de EQ em ThreadPoolExecutor
+    (benchmark ~1,5x) + feedback no status ("⏳ Aplicando…" → "🎚️ Equalizador
+    aplicado: N banda(s)"). test_eq_async OK: mainloop gira durante o trabalho.
+[OK] Outline nas ondas: paleta "outline" no waveform_canvas + create_rectangle
+    1px desenhada por último (por cima de tudo) em cada WaveformArea; cores por
+    tema em _trocar_tema. Capa de fundo NÃO foi alterada (pedido do usuário).
+[OK] Metrônomo: novo botão "🥁 Metrônomo" no menu superior; janela com BPM
+    40–240 + volume + Iniciar/Parar; _met_loop agenda batidas em tempo de
+    música (beat n = n·60/BPM), re-ancora quando o estado de reprodução muda
+    (player._versao_sync / ancora()); clique 1000 Hz (acento 1500 Hz a cada 4
+    batidas) em canal próprio do mixer (nunca rouba canal de stem).
+[OK] Probe_s24: 31/31 OK. ÚNICO "FAIL" remanescente era artefato de teste:
+    o probe chamava _vel_sync_ui (só espelha UI) esperando aplicação no player;
+    o caminho real do slider/botão é _vel_mudou (agenda debounce). Probe
+    corrigido para chamar _vel_mudou — agora passa. App NÃO tinha bug.
+[OK] Regressão completa: test_15g, test_capa_visivel, test_eq_async, test_eq,
+    test_linhas_sincs, test_mix_unico, test_nome_barra, test_remarcar,
+    test_sem_capa_e_tema, test_ui_fixes — TODOS OK.
+[>] Rebuild do exe + teste headless + commit/push — em andamento.
+[!] PENDENTE de confirmação com o usuário: se "botão de pitch" era
+    transposição de tom (semitons) de verdade — avisar na resposta final.

@@ -80,6 +80,7 @@ _PALETA = {
     "glow": "#7a5210",     # halo atrás da linha de posição (simula brilho)
     "mudo": "#3a3f4b",
     "placeholder": "#5a5f6c",
+    "outline": "#454c5c",  # borda da caixa do waveform (separa da capa)
 }
 
 
@@ -336,5 +337,13 @@ class WaveformArea(tk.Canvas):
             self._glow.append(g)
         self._linha_pos = self.create_line(0, 2, 0, h - 2,
                                            fill=_PALETA["linha"], width=2)
+        # Outline da caixa do waveform: contorno de 1px que separa as ondas
+        # da capa de fundo (a capa NÃO é alterada — só emoldura cada caixa).
+        # Desenho por último => fica por cima de tudo, inclusive da linha
+        # de posição nas bordas (frac 0/1).
+        cor_outline = _PALETA.get("outline")
+        if cor_outline:
+            self.create_rectangle(0.5, 0.5, w - 0.5, h - 0.5,
+                                 outline=cor_outline, width=1, tags="outline")
         self._idx_colorido = 0
         self._aplicar_frac()  # restaura posição/cores após redraw
