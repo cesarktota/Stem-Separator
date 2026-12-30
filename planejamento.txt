@@ -682,6 +682,9 @@ exe MENOR (prioridade máxima), mantendo executável único.
 [OK] Regressão completa: test_15g, test_capa_visivel, test_eq_async, test_eq,
     test_linhas_sincs, test_mix_unico, test_nome_barra, test_remarcar,
     test_sem_capa_e_tema, test_ui_fixes — TODOS OK.
-[>] Rebuild do exe + teste headless + commit/push — em andamento.
+[OK] Rebuild do exe: dist\StemSeparator.exe = 281 MB (mesmo tamanho;
+     pesos htdemucs/6s embutidos, roda offline). Teste headless do exe:
+     htdemucs -> 4 stems (bass/drums/other/vocals) em ~11 s, zero download;
+     GUI sobe e roda (2 processos). Commit 3712f48 + push (main).
 [!] PENDENTE de confirmação com o usuário: se "botão de pitch" era
     transposição de tom (semitons) de verdade — avisar na resposta final.
