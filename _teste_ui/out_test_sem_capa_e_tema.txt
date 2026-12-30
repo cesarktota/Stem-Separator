@@ -1,8 +1,0 @@
-pygame 2.6.1 (SDL 2.28.4, Python 3.13.18)
-Hello from the pygame community. https://www.pygame.org/contribute.html
-magenta (sem capa): 0
-magenta (tema claro, sem capa): 0
-magenta (com capa): 0
-pixels azuis da capa (região stems): 50986
-magenta (tema claro, com capa): 0
-SEM_CAPA_E_TEMA_OK
