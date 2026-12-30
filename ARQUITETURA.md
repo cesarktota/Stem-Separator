@@ -55,6 +55,7 @@ arquivo de entrada (mp3/wav/flac/ogg)
 ## Convenções
 
 - PT-BR em UI e comentários.
-- `planejamento.txt` = guia vivo de sessões (atualizar a cada rodada).
+- `planejamento.txt` = guia vivo de sessões, de USO INTERNO (fica só na
+  máquina de trabalho; ignorado pelo git, não vai para o GitHub).
 - Exe único, pequeno, sem downloads no PC do usuário: nenhuma dependência
   nova além de numpy/pyaudio-equivalente já embutidos.
