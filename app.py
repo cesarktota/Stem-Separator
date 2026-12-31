@@ -49,6 +49,18 @@ FORMATOS_SUPORTADOS = [
 LED_LIMIAR = 0.008
 DISPOSITIVOS = ["Automático", "Somente CPU", "GPU NVIDIA (CUDA)"]
 
+# Compassos do metrônomo (sessão 29): rótulo => (tempos por compasso,
+# índices dos tempos acentuados dentro do compasso). O acento cai no tempo 1;
+# em compassos compostos como 6/8 há um acento secundário no meio (tempo 4).
+COMPASSOS = {
+    "2/4": (2, (0,)),
+    "3/4": (3, (0,)),
+    "4/4": (4, (0,)),
+    "5/4": (5, (0,)),
+    "6/8": (6, (0, 3)),
+    "7/8": (7, (0,)),
+}
+
 # Regex para extrair a porcentagem das barras de progresso do Demucs/tqdm,
 # ex.: " 45%|####     | 5.3/11.7 [00:00<00:01, ...]"
 _RE_PROG = re.compile(r"(\d{1,3})%")
@@ -225,6 +237,7 @@ class App(ctk.CTk):
         self._met_bpm_entry = None  # caixa de texto do BPM exato (sessão 26)
         self._met_vol_lbl = None
         self._met_btn = None
+        self._met_compasso = "4/4"   # rótulo do compasso (combobox, sessão 29)
         self._tema_atual = "dark"
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
@@ -600,6 +613,13 @@ class App(ctk.CTk):
             tornar_vidrado(self.frame_stems)
         except Exception:
             pass
+        # As linhas de stem usam o fundo OPACO do tema (não são vidradas);
+        # na troca de tema a cor delas também precisa acompanhar.
+        for linha in self._linhas_stems:
+            try:
+                linha.configure(bg=cor_vidro())
+            except Exception:
+                pass
         # FIX modo claro (sessão 25): widgets CTk criados com
         # fg_color="transparent" capturam a cor de fundo do mestre UMA única
         # vez, NA CRIAÇÃO; na troca de tema essa cor fica obsoleta => caixas
@@ -663,7 +683,9 @@ class App(ctk.CTk):
             "   que marcar/desmarcar os checkboxes, de uma vez.\n\n"
             "5. \"🥁 Metrônomo\" (menu superior): clique em \"Iniciar\" e as\n"
             "   batidas tocam JUNTO com a música, no BPM ajustado (o BPM da\n"
-            "   música detectada é sugerido automaticamente).\n\n"
+            "   música detectada é sugerido automaticamente). O combobox\n"
+            "   \"Compasso\" (2/4, 3/4, 4/4, 5/4, 6/8, 7/8) define em quais\n"
+            "   tempos o acento (clique agudo) cai.\n\n"
             "6. Janela do Equalizador: 5 bandas de frequência + slider\n"
             "   \"Velocidade\" (0,5x–2x, time-stretch que NÃO altera o tom)\n"
             "   com BPM efetivo ao lado + slider \"Pitch\" (±12 semitons,\n"
@@ -866,10 +888,13 @@ class App(ctk.CTk):
         self.stems.append(stem)
 
         # A capa do MP3 vira UMA imagem única de fundo de TODO o painel
-        # (desenhada no canvas de viewport); as linhas são "vidradas" para
-        # que ela apareça atrás dos retângulos dos waveforms.
+        # (desenhada no canvas de viewport). A linha usa o fundo OPACO do
+        # tema: NÃO aplicar "vidro" (janela layered) aqui — duas janelas
+        # layered encadeadas (linha dentro do frame-base) faziam os widgets
+        # filhos (checkbox do stem) deixarem de receber cliques (bug v1.1).
+        # A capa continua visível atrás de tudo pelo frame-base vidrado +
+        # canvases de waveform vidrados.
         linha = tk.Frame(self.frame_stems, bg=cor_vidro(), highlightthickness=0)
-        tornar_vidrado(linha)
         self._linhas_stems.append(linha)
         linha.grid(sticky="ew", padx=4, pady=4)
         linha.grid_columnconfigure(3, weight=1)
@@ -1468,20 +1493,29 @@ class App(ctk.CTk):
                 validatecommand=(self.register(self._met_bpm_entry_validar), "%P"))
         except Exception:
             pass
+        # Compasso/acento (sessão 29): combobox com os tipos de compasso;
+        # a acentuação das batidas segue o compasso escolhido.
+        ctk.CTkLabel(win, text="Compasso", width=64, anchor="e",
+                     font=ctk.CTkFont(size=11)).grid(
+            row=2, column=0, padx=(14, 6), pady=4, sticky="e")
+        self._met_compasso_cb = ctk.CTkOptionMenu(win, values=list(COMPASSOS.keys()),
+                                                  command=self._met_compasso_mudou)
+        self._met_compasso_cb.set(self._met_compasso)
+        self._met_compasso_cb.grid(row=2, column=1, padx=6, pady=4, sticky="w")
         # Volume
         ctk.CTkLabel(win, text="Volume", width=64, anchor="e",
                      font=ctk.CTkFont(size=11)).grid(
-            row=2, column=0, padx=(14, 6), pady=4, sticky="e")
+            row=3, column=0, padx=(14, 6), pady=4, sticky="e")
         met_vol = ctk.CTkSlider(win, from_=0, to=1, command=self._met_vol_mudou)
         met_vol.set(self._met_vol)
-        met_vol.grid(row=2, column=1, padx=6, pady=4, sticky="ew")
+        met_vol.grid(row=3, column=1, padx=6, pady=4, sticky="ew")
         self._met_vol_lbl = ctk.CTkLabel(win, text=f"{int(round(self._met_vol * 100))}%",
                                           width=80, anchor="w", text_color="gray",
                                           font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
-        self._met_vol_lbl.grid(row=2, column=2, padx=(6, 14), pady=4, sticky="w")
+        self._met_vol_lbl.grid(row=3, column=2, padx=(6, 14), pady=4, sticky="w")
         # Iniciar/parar + dica
         rodape = ctk.CTkFrame(win, fg_color="transparent")
-        rodape.grid(row=3, column=0, columnspan=3, padx=14, pady=(10, 12), sticky="ew")
+        rodape.grid(row=4, column=0, columnspan=3, padx=14, pady=(10, 12), sticky="ew")
         rodape.grid_columnconfigure(0, weight=1)
         self._met_btn = ctk.CTkButton(rodape, text="▶  Iniciar", width=110,
                                        fg_color="#1f538d", hover_color="#3a7ec8",
@@ -1533,6 +1567,11 @@ class App(ctk.CTk):
         except Exception:
             pass
         self._met_reanc = True  # grade recomeça do instante atual
+
+    def _met_compasso_mudou(self, nome: str):
+        """Combobox de compasso: muda a acentuação das batidas ao vivo."""
+        self._met_compasso = nome if nome in COMPASSOS else "4/4"
+        self._met_reanc = True  # nova grade de acentos => recomeça do instante atual
 
     def _met_vol_mudou(self, v):
         self._met_vol = max(0.0, min(1.0, float(v)))
@@ -1636,7 +1675,11 @@ class App(ctk.CTk):
                            (time.perf_counter() - self._met_anc_r) * self._met_ratio)
                 self._met_prox = max(self._met_prox, int(math.ceil(agora_m / bd)))
                 continue
-            accent = (self._met_prox % 4 == 0)
+            # Acentuação conforme o compasso escolhido (sessão 29): o acento
+            # cai nos índices marcados de cada compasso (4/4 => 1º tempo; 6/8
+            # => 1º e 4º tempo, etc.).
+            beats, accents = COMPASSOS.get(self._met_compasso, (4, (0,)))
+            accent = ((self._met_prox % beats) in accents)
             snd = self._met_snd_accent if accent else self._met_snd_norm
             self._met_tocar(snd)
             self._met_prox += 1
