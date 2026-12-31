@@ -23,7 +23,7 @@ _tmp/
 _teste_ui/probe_*.py
 _teste_ui/probe_*.png
 _teste_ui/tela_*.png
-_teste_ui/s29_*.png
+_teste_ui/s29*.png
 _teste_ui/m6_*.png
 _teste_ui/debug_*.py
 _teste_ui/capa_extraida_16.png
