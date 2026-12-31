@@ -214,11 +214,29 @@ class WaveformArea(tk.Canvas):
         idx = int(frac * len(self._mins))
         if idx != self._idx_colorido:
             inicio, fim = sorted((self._idx_colorido, idx))
-            cor = _PALETA["tocado"] if idx > self._idx_colorido else _PALETA["barra"]
-            for item in self._barras[inicio:fim]:
-                self.itemconfigure(item, fill=cor)
+            self._pintar_barras(inicio, fim, idx > self._idx_colorido)
             self._idx_colorido = idx
         self._mover_linha_pos()
+
+    def _pintar_barras(self, inicio: int, fim: int, tocado: bool):
+        """Pinta o intervalo [inicio, fim) de barras.
+
+        tocado=True  => fill E outline = cor de tocado (azul uniforme);
+        tocado=False => fill=barra + outline da paleta (não tocado).
+
+        O outline precisa acompanhar o fill: com barras finas (~1 px), se só
+        o fill mudasse, a rasterização de cada barra mostrava ora o fill ora
+        o outline => listrado azul/cinza no trecho tocado (bug sessão 27).
+        Juntos, o trecho tocado fica de uma cor só."""
+        if tocado:
+            cor = _PALETA["tocado"]
+            for item in self._barras[inicio:fim]:
+                self.itemconfigure(item, fill=cor, outline=cor)
+        else:
+            barra = _PALETA["barra"]
+            ol = _PALETA.get("outline") or ""
+            for item in self._barras[inicio:fim]:
+                self.itemconfigure(item, fill=barra, outline=ol)
 
     def _mover_linha_pos(self):
         """Move linha de posição + halo mantendo x idêntico em todos os canvases."""
@@ -238,8 +256,7 @@ class WaveformArea(tk.Canvas):
             return
         idx = int(self._frac_atual * len(self._mins))
         if idx > self._idx_colorido:
-            for item in self._barras[self._idx_colorido:idx]:
-                self.itemconfigure(item, fill=_PALETA["tocado"])
+            self._pintar_barras(self._idx_colorido, idx, True)
             self._idx_colorido = idx
         self._mover_linha_pos()
 
