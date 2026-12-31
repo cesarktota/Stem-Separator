@@ -140,6 +140,27 @@ import atalho as _atalho_mod
 
 
 # ----------------------------------------------------------------------
+# Timer de alta resolução (Windows) — sessão 26:
+# timeBeginPeriod(1) melhora a resolução do time.sleep() de ~15,6 ms para
+# ~1 ms. Era daí o "pequeno delay" do metrônomo: sem isso, cada clique
+# atrasava até um tick do sistema. Combinado com o busy-wait final em
+# _met_loop, a grade fica precisa em ~1 ms.
+# ----------------------------------------------------------------------
+def _timer_precisao(ativar: bool, ms: int = 1):
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        winmm = ctypes.windll.winmm
+        if ativar:
+            winmm.timeBeginPeriod(ms)
+        else:
+            winmm.timeEndPeriod(ms)
+    except Exception:
+        pass
+
+
+# ----------------------------------------------------------------------
 # Aplicação
 # ----------------------------------------------------------------------
 class App(ctk.CTk):
@@ -201,7 +222,7 @@ class App(ctk.CTk):
         self._met_prox = 0
         self._met_win = None
         self._met_bpm_slider = None
-        self._met_bpm_lbl = None
+        self._met_bpm_entry = None  # caixa de texto do BPM exato (sessão 26)
         self._met_vol_lbl = None
         self._met_btn = None
         self._tema_atual = "dark"
@@ -436,7 +457,7 @@ class App(ctk.CTk):
                     alvo = self._bpm_base if self._bpm_base else 120
                     self._met_bpm = alvo
                     self._met_bpm_slider.set(alvo)
-                    self._met_bpm_lbl.configure(text=f"{alvo} BPM")
+                    self._met_sync_entry_bpm()
                     self._met_reanc = True
             except Exception:
                 pass
@@ -1222,11 +1243,14 @@ class App(ctk.CTk):
         win.resizable(False, False)
         win.transient(self)
         win.grid_columnconfigure(1, weight=1)
-        # Feedback do EQ mora AQUI dentro (sessão 25), não na página principal:
+        # Feedback do EQ mora AQUI dentro (sessão 25), não na página principal.
+        # BUG corrigido (sessão 26): .grid() retorna None — o label PRECISA ser
+        # atribuído antes do .grid(), senão _eq_status_lbl fica None para sempre
+        # e a mensagem "Aplicando…" nunca aparece.
         self._eq_status_lbl = ctk.CTkLabel(win, text=" ", text_color="gray",
-                                            font=ctk.CTkFont(size=10), anchor="w"
-                                            ).grid(row=0, column=0, columnspan=5,
-                                                 padx=14, pady=(8, 0), sticky="w")
+                                            font=ctk.CTkFont(size=10), anchor="w")
+        self._eq_status_lbl.grid(row=0, column=0, columnspan=5,
+                                 padx=14, pady=(8, 0), sticky="w")
         ctk.CTkLabel(win, text="Equalizador — 5 bandas (±12 dB)",
                      font=ctk.CTkFont(size=14, weight="bold")
                      ).grid(row=1, column=0, columnspan=5, padx=14, pady=(2, 6), sticky="w")
@@ -1249,6 +1273,8 @@ class App(ctk.CTk):
         r_vel = len(BANDAS_EQ_UI) + 2
         sep = ctk.CTkFrame(win, height=1, fg_color=("gray70", "gray30"))
         sep.grid(row=r_vel, column=0, columnspan=5, sticky="ew", padx=14, pady=(8, 2))
+        # Sessão 26: velocidade e pitch usam a MESMA estrutura de colunas
+        # (ambos com 5 colunas) => sliders idênticos em tamanho e alinhados.
         vel_row = ctk.CTkFrame(win, fg_color="transparent")
         vel_row.grid(row=r_vel + 1, column=0, columnspan=5,
                      padx=14, pady=(2, 2), sticky="ew")
@@ -1273,6 +1299,8 @@ class App(ctk.CTk):
                                          font=ctk.CTkFont(size=11, weight="bold"))
         self._eq_bpm_lbl.grid(row=0, column=4, padx=(6, 0))
         # --- Pitch (transposição em semitons: NÃO muda a velocidade) ---
+        # Pitch: MESMA estrutura de colunas da linha de Velocidade (sessão 26)
+        # => os dois sliders ficam do mesmo tamanho e alinhados verticalmente.
         pitch_row = ctk.CTkFrame(win, fg_color="transparent")
         pitch_row.grid(row=r_vel + 2, column=0, columnspan=5,
                        padx=14, pady=(2, 2), sticky="ew")
@@ -1292,6 +1320,9 @@ class App(ctk.CTk):
                       font=ctk.CTkFont(size=10, weight="bold"),
                       fg_color="#1f538d", hover_color="#3a7ec8",
                       command=self._pitch_reset_0).grid(row=0, column=3, padx=(4, 0))
+        # Coluna 4 idêntica à da linha de velocidade (espaçador invisível) =>
+        # larguras das colunas 0-4 batem entre as duas linhas.
+        ctk.CTkLabel(pitch_row, text="", width=80).grid(row=0, column=4, padx=(6, 0))
         rodape = ctk.CTkFrame(win, fg_color="transparent")
         rodape.grid(row=r_vel + 3, column=0, columnspan=5,
                     padx=14, pady=(8, 12), sticky="ew")
@@ -1421,10 +1452,22 @@ class App(ctk.CTk):
                                               command=self._met_bpm_mudou)
         self._met_bpm_slider.set(self._met_bpm)
         self._met_bpm_slider.grid(row=1, column=1, padx=6, pady=4, sticky="ew")
-        self._met_bpm_lbl = ctk.CTkLabel(win, text=f"{self._met_bpm} BPM", width=80,
-                                          anchor="w", text_color="gray",
-                                          font=ctk.CTkFont(family="Consolas", size=11, weight="bold"))
-        self._met_bpm_lbl.grid(row=1, column=2, padx=(6, 14), pady=4, sticky="w")
+        # Caixa de texto para o valor EXATO do BPM (pedido do usuário, sessão
+        # 26): digite e aperte Enter (ou clique fora) para aplicar. Mantém
+        # sincronia com o slider nos dois sentidos.
+        self._met_bpm_entry = ctk.CTkEntry(win, width=56, justify="center",
+                                            font=ctk.CTkFont(family="Consolas",
+                                                            size=11, weight="bold"))
+        self._met_bpm_entry.insert(0, str(self._met_bpm))
+        self._met_bpm_entry.grid(row=1, column=2, padx=(6, 14), pady=4, sticky="w")
+        self._met_bpm_entry.bind("<Return>", self._met_bpm_entry_confirmado)
+        self._met_bpm_entry.bind("<FocusOut>", self._met_bpm_entry_confirmado)
+        try:
+            self._met_bpm_entry.configure(
+                validate="key",
+                validatecommand=(self.register(self._met_bpm_entry_validar), "%P"))
+        except Exception:
+            pass
         # Volume
         ctk.CTkLabel(win, text="Volume", width=64, anchor="e",
                      font=ctk.CTkFont(size=11)).grid(
@@ -1451,11 +1494,45 @@ class App(ctk.CTk):
 
     def _met_bpm_mudou(self, v):
         self._met_bpm = int(round(float(v)))
+        self._met_sync_entry_bpm()
+        self._met_reanc = True  # novo BPM => grade recomeça do instante atual
+
+    def _met_bpm_entry_validar(self, novo: str) -> bool:
+        """Validação da caixa de texto do BPM: aceita vazio ou só dígitos."""
+        return novo == "" or novo.isdigit()
+
+    def _met_sync_entry_bpm(self):
+        """Reflete o BPM atual na caixa de texto (slider => entry)."""
+        ent = self._met_bpm_entry
+        if ent is None:
+            return
         try:
-            self._met_bpm_lbl.configure(text=f"{self._met_bpm} BPM")
+            if ent.winfo_exists():
+                ent.delete(0, "end")
+                ent.insert(0, str(self._met_bpm))
         except Exception:
             pass
-        self._met_reanc = True  # novo BPM => grade recomeça do instante atual
+
+    def _met_bpm_entry_confirmado(self, _event=None):
+        """Usuário digitou o BPM exato: valida (40–240) e aplica, sincronizando
+        slider + estado (entry => slider)."""
+        ent = self._met_bpm_entry
+        if ent is None:
+            return
+        try:
+            txt = ent.get().strip()
+            bpm = int(float(txt)) if txt else self._met_bpm
+        except Exception:
+            bpm = self._met_bpm
+        bpm = max(40, min(240, bpm))
+        self._met_bpm = bpm
+        self._met_sync_entry_bpm()
+        try:
+            if self._met_bpm_slider is not None and self._met_bpm_slider.winfo_exists():
+                self._met_bpm_slider.set(bpm)  # CTk: set() não dispara command
+        except Exception:
+            pass
+        self._met_reanc = True  # grade recomeça do instante atual
 
     def _met_vol_mudou(self, v):
         self._met_vol = max(0.0, min(1.0, float(v)))
@@ -1473,6 +1550,7 @@ class App(ctk.CTk):
     def _met_iniciar(self):
         if self._met_ativo:
             return
+        _timer_precisao(True)  # sleep() ~15,6 ms => ~1 ms (Windows)
         # Sons de clique: agudo a cada 4 tempos (acento), grave nos demais.
         # Regenerados a cada início => sempre no formato atual do mixer.
         p = self.player
@@ -1496,6 +1574,7 @@ class App(ctk.CTk):
 
     def _met_parar(self):
         self._met_ativo = False
+        _timer_precisao(False)
         if self._met_btn is not None:
             try:
                 self._met_btn.configure(text="▶  Iniciar", fg_color="#1f538d",
@@ -1534,14 +1613,21 @@ class App(ctk.CTk):
                     self._met_prox = 0
             bd = 60.0 / max(1.0, float(self._met_bpm))
             t_real = self._met_anc_r + (self._met_prox * bd - self._met_anc_m) / self._met_ratio
-            # Espera até a batida (sai do sono se o BPM mudar ou parar)
+            # Espera até a batida com precisão de ~1 ms (sessão 26): o
+            # sleep() do Windows tem resolução de ~15,6 ms por padrão (era
+            # daí o "pequeno delay"). Dormimos até ~1,5 ms antes do alvo e
+            # finalizamos com busy-wait (≤ ~1,5 ms de CPU por batida).
             while self._met_ativo:
                 if self._met_reanc:
                     break
                 restante = t_real - time.perf_counter()
-                if restante <= 0:
+                if restante <= 0.0015:
                     break
-                time.sleep(min(restante, 0.2))
+                if restante > 0.004:
+                    time.sleep(min(restante - 0.0015, 0.2))
+            while (self._met_ativo and not self._met_reanc
+                   and time.perf_counter() < t_real):
+                pass
             if not self._met_ativo:
                 break
             # Atraso grande (>250 ms): pula o grade para não atropelar
@@ -1572,7 +1658,7 @@ class App(ctk.CTk):
                 pass
             self._met_win = None
         self._met_bpm_slider = None
-        self._met_bpm_lbl = None
+        self._met_bpm_entry = None
         self._met_vol_lbl = None
         self._met_btn = None
 

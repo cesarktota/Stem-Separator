@@ -328,8 +328,14 @@ class WaveformArea(tk.Canvas):
             y1 = meio - hi * escala
             y2 = meio - lo * escala
             x = i * bw
+            # Outline 1px por barra (sessão 26): garante que o padrão de onda
+            # "estilo Audacity" continue visível sobre QUALQUER capa de MP3
+            # (o contorno contrasta com a capa por design da paleta, nos dois
+            # temas). A capa em si NÃO é alterada.
             item = self.create_rectangle(x, y1, x + max(1.0, bw - 0.5), y2,
-                                         fill=_PALETA["barra"], outline="")
+                                         fill=_PALETA["barra"],
+                                         outline=_PALETA.get("outline") or "",
+                                         width=1)
             self._barras.append(item)
         # Glow: halo largo escuro por trás da linha nítida (simula brilho)
         for larg, cor in ((9, _PALETA["glow"]),):
