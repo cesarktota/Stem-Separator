@@ -220,6 +220,99 @@ def _timer_precisao(ativar: bool, ms: int = 1):
 
 
 # ----------------------------------------------------------------------
+# Slider vertical customizado (canvas) — Sessão 32
+# O tk.Scale do Windows usa o tema nativo e IGNORA troughcolor/fg,
+# fazendo os sliders do EQ sumirem no fundo. Este widget desenha tudo
+# em canvas, com cores controladas pelo app.
+# ----------------------------------------------------------------------
+class SliderVertical(tk.Canvas):
+    def __init__(self, master, from_=-12, to=12, resolution=1, length=170,
+                 width=34, command=None, bg="#1a1a1a", trough_color="#3a3f4b",
+                 fg_color="#3B8ED0", **kw):
+        super().__init__(master, width=width, height=length, highlightthickness=0,
+                         bd=0, bg=bg, **kw)
+        self._from = float(from_); self._to = float(to)
+        self._res = float(resolution) if resolution else 1.0
+        self._cmd = command
+        self._val = self._from
+        self._trough_color = trough_color
+        self._fg_color = fg_color
+        self._bg_color = bg
+        self._drag_id = None
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_move)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<Configure>", lambda e: self._redraw())
+        self._redraw()
+
+    # -- API compatível com tk.Scale (usada pelo app) --
+    def get(self):
+        return self._val
+
+    def set(self, v):
+        self._val = float(v)
+        self._redraw()
+
+    def configurar_cores(self, bg=None, trough=None, fg=None):
+        if bg is not None:
+            self._bg_color = bg
+        if trough is not None:
+            self._trough_color = trough
+        if fg is not None:
+            self._fg_color = fg
+        self.configure(bg=self._bg_color)
+        self._redraw()
+
+    # -- internals --
+    def _y_para_valor(self, y):
+        h = max(1, self.winfo_height())
+        frac = 1.0 - (max(0, min(h - 1, y)) / max(1, h - 1))
+        v = self._from + frac * (self._to - self._from)
+        if self._res > 0:
+            v = round(v / self._res) * self._res
+        return max(self._from, min(self._to, v))
+
+    def _valor_para_y(self, v):
+        h = max(1, self.winfo_height())
+        frac = (v - self._from) / max(1e-9, (self._to - self._from))
+        return int(round((1.0 - frac) * (h - 1)))
+
+    def _on_press(self, event):
+        self._set_from_y(event.y)
+
+    def _on_move(self, event):
+        self._set_from_y(event.y)
+
+    def _on_release(self, event):
+        pass
+
+    def _set_from_y(self, y):
+        novo = self._y_para_valor(y)
+        if novo != self._val:
+            self._val = novo
+            self._redraw()
+            if self._cmd:
+                self._cmd(self._val)
+
+    def _redraw(self):
+        try:
+            self.delete("all")
+            w = max(1, self.winfo_width())
+            h = max(1, self.winfo_height())
+            # trilho (canal) central fino
+            cx = w // 2
+            self.create_rectangle(cx - 2, 4, cx + 2, h - 4,
+                                 fill=self._trough_color, outline="")
+            # thumb (alça) na posição do valor
+            y = self._valor_para_y(self._val)
+            y = max(6, min(h - 6, y))
+            self.create_oval(cx - 8, y - 8, cx + 8, y + 8,
+                            fill=self._fg_color, outline="")
+        except Exception:
+            pass
+
+
+# ----------------------------------------------------------------------
 # Aplicação
 # ----------------------------------------------------------------------
 class App(ctk.CTk):
@@ -295,11 +388,17 @@ class App(ctk.CTk):
         # Drag & drop Win32 (subclass de WNDPROC por widget)
         self._dnd_cb = _WNDPROC_CB(self._dnd_proc) if _EH_WIN else None
         self._old_wndprocs: dict = {}
+        # Sessão 32: fila de HDROPs. O callback ctypes NÃO pode chamar Tkinter
+        # (after/tk.call) de dentro do message loop do Windows — isso corrompe
+        # o estado do interpretador (PyEval_RestoreThread / GIL) e fecha o app.
+        # Ele apenas enfileira; o poller da main thread processa.
+        self._drop_pendente: list = []
         self._montar_ui()
         self._habilitar_dropfiles(self)
         self._aplicar_icone_janela()
         threading.Thread(target=self._info_hardware, daemon=True).start()
         self.after(50, self._tick_player)
+        self.after(120, self._verificar_drops)
 
     # ---------------- UI ----------------
     def _montar_ui(self):
@@ -913,16 +1012,34 @@ class App(ctk.CTk):
             pass
 
     def _dnd_proc(self, hwnd, msg, wParam, lParam):
-        """WndProc compartilhado: captura WM_DROPFILES, repassa o resto ao Tk."""
+        """WndProc compartilhado: captura WM_DROPFILES, repassa o resto ao Tk.
+
+        Sessão 32 (bug fix): NUNCA chamar Tkinter (after/tk.call) daqui. Um
+        callback ctypes invocado pelo message loop do Windows que chame Tcl
+        corrompe o estado do interpretador (PyEval_RestoreThread, GIL
+        released) e derruba o app. Então apenas enfileiramos o HDROP (append
+        em list é atômico sob o GIL); o poller _verificar_drops, na main
+        thread, processa a fila de forma segura."""
         if msg == _WM_DROPFILES and wParam:
             try:
-                self.after(0, self._processar_drop, int(wParam))
+                self._drop_pendente.append(int(wParam))
             except Exception:
                 pass
             return 0
         old = self._old_wndprocs.get(int(hwnd), 0)
         return _user32.CallWindowProcW(old, ctypes.c_void_p(hwnd), msg,
                                        wParam, lParam)
+
+    def _verificar_drops(self):
+        """Poller da main thread: drena a fila de HDROPs enfileirados pelo
+        callback Win32 e carrega o primeiro arquivo de cada drop."""
+        try:
+            while self._drop_pendente:
+                h = self._drop_pendente.pop(0)
+                self._processar_drop(h)
+        except Exception:
+            pass
+        self.after(120, self._verificar_drops)
 
     def _processar_drop(self, hdrop: int):
         """HDROP => caminhos; carrega o primeiro arquivo solto."""
@@ -1491,6 +1608,10 @@ class App(ctk.CTk):
     def _ao_clique_painel(self, event):
         # Clique/arraste sobre área vidrada ou vazia do painel => seek na
         # linha correspondente (mesma função do clique no waveform).
+        # Sessão 32 (bug fix): exigir que o clique estejá DENTRO dos limites
+        # do waveform (X e Y). Antes só o Y era checado, então clicar no
+        # "vidro" da linha (checkbox à esquerda, volume à direita) fazia
+        # seek para 0/fim (frac clampado) — parecia que o campo se estendia.
         p = self.player
         if not (p and p.ativo and p.duracao > 0):
             return
@@ -1498,10 +1619,12 @@ class App(ctk.CTk):
             wv = s.get("wave")
             if wv is None:
                 continue
+            x0 = wv.winfo_rootx()
             y0 = wv.winfo_rooty()
-            if y0 <= event.y_root <= y0 + max(1, wv.winfo_height()):
-                w = max(1, wv.winfo_width())
-                frac = max(0.0, min(1.0, (event.x_root - wv.winfo_rootx()) / w))
+            w = max(1, wv.winfo_width())
+            h = max(1, wv.winfo_height())
+            if x0 <= event.x_root <= x0 + w and y0 <= event.y_root <= y0 + h:
+                frac = max(0.0, min(1.0, (event.x_root - x0) / w))
                 self._seek(frac * p.duracao)
                 return
 
@@ -1533,7 +1656,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(win, text="Equalizador — 5 bandas (±12 dB)",
                      font=ctk.CTkFont(size=14, weight="bold")
                      ).grid(row=1, column=0, columnspan=5, padx=14, pady=(2, 6), sticky="w")
-        # Sessão 31: sliders das bandas agora são VERTICAIS (tk.Scale
+        # Sessão 31/32: sliders das bandas são VERTICAIS (SliderVertical
         # orient=vertical), com as 5 bandas lado a lado — visual de
         # equalizador gráfico (cada slider vai de cima para baixo).
         self._eq_sliders = []
@@ -1546,9 +1669,10 @@ class App(ctk.CTk):
             lbl = ctk.CTkLabel(col, text=self._fmt_db(0), width=56, anchor="center",
                                text_color="gray", font=ctk.CTkFont(size=10))
             lbl.grid(row=0, column=0)
-            sl = tk.Scale(col, from_=-12, to=12, resolution=1, orient="vertical",
-                          showvalue=0, bd=0, highlightthickness=0, length=170,
-                          command=self._eq_mudou)
+            # Sessão 32: SliderVertical customizado (canvas) — o tk.Scale do
+            # Windows usa tema nativo e ignora troughcolor/fg (sumia no fundo).
+            sl = SliderVertical(col, from_=-12, to=12, resolution=1,
+                                length=170, width=34, command=self._eq_mudou)
             sl.set(0)
             sl.grid(row=1, column=0, pady=(4, 2))
             ctk.CTkLabel(col, text=nome_banda, font=ctk.CTkFont(size=10)
@@ -1676,7 +1800,7 @@ class App(ctk.CTk):
         self._pitch_mudou(0)  # pitch volta a 0 st
 
     def _estilizar_sliders_eq(self):
-        """Pinta os tk.Scale verticais das bandas com as cores do tema atual
+        """Pinta os SliderVertical das bandas com as cores do tema atual
         (bg = fundo real da janela do EQ; fg = azul de destaque)."""
         if not self._eq_sliders or self._eq_win is None:
             return
@@ -1689,12 +1813,11 @@ class App(ctk.CTk):
                 bg = fg_win
         except Exception:
             bg = "gray92" if light else "gray14"
-        trough = "gray82" if light else "gray28"
+        trough = "#d0d7de" if light else "#3a3f4b"
         fg = "#0969da" if light else "#3B8ED0"
         for sl in self._eq_sliders:
             try:
-                sl.configure(bg=bg, troughcolor=trough, fg=fg,
-                            sliderrelief="flat")
+                sl.configurar_cores(bg=bg, trough=trough, fg=fg)
             except Exception:
                 pass
 
