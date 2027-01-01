@@ -11,10 +11,13 @@ Módulos auxiliares:
   - player.py: reprodução com seek/pause/posição
   - waveform_canvas.py: canvas da forma de onda
 """
+import codecs
+import ctypes
 import io
 import math
 import os
 import re
+import subprocess
 import sys
 import threading
 import contextlib
@@ -67,6 +70,50 @@ _RE_PROG = re.compile(r"(\d{1,3})%")
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+
+def _ajustar_tema_claro_ctk():
+    """Sessão 31: tema claro mais harmonioso, estilo apps modernos
+    (fundo frio quase branco #f6f8fa, acentos azuis). Só os slots
+    "claro" do tema CTk são alterados; o escuro permanece o padrão."""
+    try:
+        t = ctk.ThemeManager.theme
+        t["CTk"]["fg_color"][0] = "#f6f8fa"              # fundo das janelas
+        t["CTkFrame"]["fg_color"][0] = "#f6f8fa"        # frames/cards
+        t["CTkFrame"]["top_fg_color"][0] = "#eaeef2"
+        t["CTkFrame"]["border_color"][0] = "#d0d7de"
+        t["CTkScrollableFrame"]["label_fg_color"][0] = "#f6f8fa"
+        t["CTkSlider"]["progress_color"][0] = "#0969da"  # preenchimento azul
+    except Exception:
+        pass
+
+
+_ajustar_tema_claro_ctk()
+
+# ----------------------------------------------------------------------
+# Drag & drop de arquivos — Win32 PURO (sem tkinterdnd2, sem dependência
+# nova no exe). Cada widget do Windows tem seu próprio HWND; subclassamos o
+# WNDPROC de cada um (SetWindowLongPtrW) para capturar WM_DROPFILES e
+# DragAcceptFiles() habilita a aceitação de drops pela shell.
+# ----------------------------------------------------------------------
+_WM_DROPFILES = 0x0233
+_GWLP_WNDPROC = -4
+_EH_WIN = sys.platform.startswith("win")
+_user32 = ctypes.windll.user32 if _EH_WIN else None
+_shell32 = ctypes.windll.shell32 if _EH_WIN else None
+_WNDPROC_CB = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_uint,
+                                  ctypes.c_size_t, ctypes.c_size_t)
+if _EH_WIN:
+    _user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+    _user32.CallWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                         ctypes.c_size_t, ctypes.c_size_t]
+    _user32.CallWindowProcW.restype = ctypes.c_long
+    _shell32.DragAcceptFiles.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    _shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                         ctypes.c_void_p, ctypes.c_uint]
+    _shell32.DragQueryFileW.restype = ctypes.c_uint
+    _shell32.DragFinish.argtypes = [ctypes.c_void_p]
 
 
 def nome_stem_pt(nome: str) -> str:
@@ -187,7 +234,11 @@ class App(ctk.CTk):
         except Exception:
             self.player = None  # sem dispositivo de áudio; app ainda separa stems
 
-        self.thread_sep = None
+        # Separação roda em PROCESSO FILHO (--separar-bg): assim o botão
+        # 'Cancelar' realmente interrompe a conversão no meio do caminho.
+        self._sep_proc = None
+        self._sep_cancelado = False
+        self._sep_gen = 0  # geração da separação (waiters obsoletos saem cedo)
         self.arquivo_entrada = ctk.StringVar(value="")
         self.pasta_saida = ctk.StringVar(value="")
         self.modelo_lbl = ctk.StringVar(value=list(MODELOS.keys())[0])
@@ -220,10 +271,10 @@ class App(ctk.CTk):
         self._eq_pitch_slider = None # controles de pitch na janela do EQ
         self._eq_pitch_txt = None
         self._eq_status_lbl = None   # feedback do EQ dentro da janela
-        # Metrônomo
+        # Metrônomo (sempre sincronizado com o BPM da música atual)
         self._met_ativo = False
         self._met_thread = None
-        self._met_bpm = 120
+        self._met_bpm = 0          # BPM da música atual (0 = sem música)
         self._met_vol = 0.9
         self._met_reanc = False
         self._met_snd_norm = None
@@ -233,8 +284,7 @@ class App(ctk.CTk):
         self._met_ratio = 1.0
         self._met_prox = 0
         self._met_win = None
-        self._met_bpm_slider = None
-        self._met_bpm_entry = None  # caixa de texto do BPM exato (sessão 26)
+        self._met_info_lbl = None   # "Sincronizado: BPM ≈ N" (janela do metrônomo)
         self._met_vol_lbl = None
         self._met_btn = None
         self._met_compasso = "4/4"   # rótulo do compasso (combobox, sessão 29)
@@ -242,7 +292,11 @@ class App(ctk.CTk):
         self._pausado_ui = False
         self._pasta_custom = False  # usuário escolheu a pasta manualmente?
 
+        # Drag & drop Win32 (subclass de WNDPROC por widget)
+        self._dnd_cb = _WNDPROC_CB(self._dnd_proc) if _EH_WIN else None
+        self._old_wndprocs: dict = {}
         self._montar_ui()
+        self._habilitar_dropfiles(self)
         self._aplicar_icone_janela()
         threading.Thread(target=self._info_hardware, daemon=True).start()
         self.after(50, self._tick_player)
@@ -281,7 +335,8 @@ class App(ctk.CTk):
                       command=self._abrir_ajuda).grid(
             row=0, column=5, padx=4, pady=8)
         self.bpm_lbl = ctk.CTkLabel(menu_bar, textvariable=self.bpm_var,
-                                     text_color="#4a9eff", font=ctk.CTkFont(weight="bold"))
+                                     text_color=("#0550ae", "#4a9eff"),
+                                     font=ctk.CTkFont(weight="bold"))
         self.bpm_lbl.grid(row=0, column=7, padx=(0, 10), sticky="e")
         self.lbl_hw = ctk.CTkLabel(menu_bar, text="Hardware: …", text_color="gray")
         self.lbl_hw.grid(row=0, column=8, padx=(0, 16), sticky="e")
@@ -312,6 +367,12 @@ class App(ctk.CTk):
                                          text_color=("#101114", "#ffffff"),
                                          font=ctk.CTkFont(size=13, weight="bold"))
             self.lbl_pct.place(relx=0.5, rely=0.5, anchor="center")
+        # Botão ENVIAR (sessão 31): abrir um arquivo (dialog ou drag&drop)
+        # NÃO separa nada automaticamente — o usuário precisa confirmar com
+        # "Enviar". Durante a separação o botão vira "Cancelar".
+        self.btn_enviar = ctk.CTkButton(prog_row, text="🚀  Enviar", width=118,
+                                         state="disabled", command=self._enviar_ou_cancelar)
+        self.btn_enviar.grid(row=0, column=1, padx=(8, 0))
         self.lbl_status = ctk.CTkLabel(prog_row, textvariable=self.status_var,
                                         text_color="gray", font=ctk.CTkFont(size=11))
         self.lbl_status.grid(row=1, column=0, sticky="w", pady=(2, 0))
@@ -426,26 +487,36 @@ class App(ctk.CTk):
         from tkinter import filedialog
         path = filedialog.askopenfilename(title="Escolha o arquivo de áudio", filetypes=FORMATOS_SUPORTADOS)
         if path:
-            self.arquivo_entrada.set(path)
-            self._carregar_capa(path)  # capa embutida do MP3 vira marca d'água (se houver)
-            self._eq_reset_ui()         # música nova => equalizador volta a 0 dB
-            # música nova => velocidade volta a 1,0x e pitch a 0
-            self._vel_sync_ui(0)
-            self._pitch_sync_ui(0)
-            if self.player:
-                try:
-                    self.player.set_velocidade(1.0)
-                    self.player.set_pitch(0)
-                except Exception:
-                    pass
-            self._pasta_custom = False
-            self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
-            self.bpm_var.set("BPM: analisando…")
-            self._bpm_base = 0
-            self._atualizar_lbls_bpm()
-            threading.Thread(target=self._calcular_bpm, args=(path,), daemon=True).start()
-            # Separação automática ao abrir a música (sem botão Separar)
-            self._iniciar_separacao()
+            self._carregar_arquivo_externo(path)
+
+    def _carregar_arquivo_externo(self, path: str):
+        """Fluxo ÚNICO de carregamento (dialog "Abrir música" OU drag&drop):
+        prepara tudo, mas NÃO processa nada — o usuário precisa clicar em
+        "Enviar" (pedido da sessão 31)."""
+        self.arquivo_entrada.set(path)
+        self._carregar_capa(path)  # capa embutida do MP3 vira marca d'água (se houver)
+        self._eq_reset_ui()         # música nova => equalizador volta a 0 dB
+        # música nova => velocidade volta a 1,0x e pitch a 0
+        self._vel_sync_ui(0)
+        self._pitch_sync_ui(0)
+        if self.player:
+            try:
+                self.player.set_velocidade(1.0)
+                self.player.set_pitch(0)
+            except Exception:
+                pass
+        self._pasta_custom = False
+        self.pasta_saida.set(pasta_saida_padrao(path, MODELOS[self.modelo_lbl.get()]))
+        self.bpm_var.set("BPM: analisando…")
+        self._bpm_base = 0
+        self._atualizar_lbls_bpm()
+        threading.Thread(target=self._calcular_bpm, args=(path,), daemon=True).start()
+        # Habilita o botão Enviar (se não houver separação em andamento —
+        # nesse caso o botão continua como "Cancelar").
+        if not (self._sep_proc is not None and self._sep_proc.poll() is None):
+            self._set_btn_enviar_enviar()
+        self.status_var.set(f"🎵 {os.path.basename(path)} — clique em "
+                            f"\"Enviar\" para separar os stems.")
 
     def _calcular_bpm(self, caminho: str):
         """Roda em thread de fundo: estima o BPM do arquivo de entrada."""
@@ -460,20 +531,27 @@ class App(ctk.CTk):
 
     def _definir_bpm(self, bpm: int):
         """BPM detectado da música atual: atualiza menu + labels de velocidade
-        e sugere o novo BPM no metrônomo (se a janela estiver aberta)."""
+        e SINCRONIZA o metrônomo (ele sempre segue a música — sessão 31)."""
         self._bpm_base = int(bpm or 0)
         self.bpm_var.set(f"BPM: ≈ {self._bpm_base}" if self._bpm_base else "BPM: —")
         self._atualizar_lbls_bpm()
-        if self._met_win is not None and self._met_bpm_slider is not None:
+        self._met_bpm = self._bpm_base
+        if self._met_win is not None:
             try:
                 if self._met_win.winfo_exists():
-                    alvo = self._bpm_base if self._bpm_base else 120
-                    self._met_bpm = alvo
-                    self._met_bpm_slider.set(alvo)
-                    self._met_sync_entry_bpm()
-                    self._met_reanc = True
+                    if self._met_info_lbl is not None:
+                        self._met_info_lbl.configure(text=self._met_txt_sync())
+                    if self._met_ativo:
+                        self._met_reanc = True  # novo BPM => re-ancora a grade
             except Exception:
                 pass
+
+    def _met_txt_sync(self) -> str:
+        """Texto do aviso de sincronia na janela do metrônomo."""
+        if self._bpm_base:
+            return (f"🔗 Sincronizado com a música: BPM ≈ {self._bpm_base} "
+                    f"(segue também a velocidade do Equalizador)")
+        return "🔗 Abra uma música para sincronizar — o metrônomo segue o BPM dela"
 
     def _txt_bpm_atual(self) -> str:
         """Texto do display de BPM efetivo (BPM detectado × velocidade atual)."""
@@ -596,9 +674,11 @@ class App(ctk.CTk):
         self._tema_atual = modo
         ctk.set_appearance_mode(modo)
         if modo == "light":
-            define_paleta(bg="#ececf1", barra="#7d8494", tocado="#2f7fd1",
-                          linha="#d97706", glow="#f3ddb0", mudo="#c2c6cf",
-                          placeholder="#8a8f9c", outline="#5d6675")
+            # Sessão 31: paleta clara mais harmoniosa (frio/quase branco +
+            # azul de destaque), alinhada ao fundo CTk (#f6f8fa) — sem emendas.
+            define_paleta(bg="#f6f8fa", barra="#8b949e", tocado="#0969da",
+                          linha="#d97706", glow="#f0dfc0", mudo="#cdd4dc",
+                          placeholder="#6e7781", outline="#848d97")
         else:
             define_paleta(bg="#181a20", barra="#3d4351", tocado="#3B8ED0",
                           linha="#f5a623", glow="#7a5210", mudo="#3a3f4b",
@@ -655,6 +735,13 @@ class App(ctk.CTk):
                 w.redesenhar_se_tem_dados()
             except Exception:
                 pass
+        # Sliders verticais do EQ acompanham o novo tema (se a janela estiver aberta)
+        if self._eq_win is not None:
+            try:
+                if self._eq_win.winfo_exists():
+                    self._estilizar_sliders_eq()
+            except Exception:
+                pass
         # A capa do painel é re-mesclada com a nova cor do tema.
         self._redesenhar_capa_painel()
 
@@ -669,9 +756,11 @@ class App(ctk.CTk):
         texto = (
             "COMO USAR\n"
             "─────────\n"
-            "1. Clique em \"📂 Abrir música\" e escolha um arquivo de áudio\n"
-            "   (MP3, WAV, FLAC ou OGG). A separação dos stems começa sozinha\n"
-            "   — acompanhe pela barra de progresso no topo.\n\n"
+            "1. Abra um arquivo de áudio (MP3, WAV, FLAC ou OGG) com \"📂\n"
+            "   Abrir música\" OU arraste-o para dentro da janela (drag & drop).\n"
+            "   Nada é processado automaticamente: clique em \"🚀 Enviar\" para\n"
+            "   começar a separação. Durante o processo o botão vira \"✖\n"
+            "   Cancelar\" — clique nele se quiser desistir no meio do caminho.\n\n"
             "2. Quando terminar, cada instrumento aparece como uma linha com:\n"
             "   • Checkbox — liga/desliga AO VIVO (sem pausar a música)\n"
             "   • Waveform — clique em qualquer onda para ir àquele ponto\n"
@@ -681,15 +770,17 @@ class App(ctk.CTk):
             "   todos os canais proporcionalmente).\n\n"
             "4. \"✅ Selecionar todos\" / \"⬜ Desmarcar todos\" fazem o mesmo\n"
             "   que marcar/desmarcar os checkboxes, de uma vez.\n\n"
-            "5. \"🥁 Metrônomo\" (menu superior): clique em \"Iniciar\" e as\n"
-            "   batidas tocam JUNTO com a música, no BPM ajustado (o BPM da\n"
-            "   música detectada é sugerido automaticamente). O combobox\n"
-            "   \"Compasso\" (2/4, 3/4, 4/4, 5/4, 6/8, 7/8) define em quais\n"
-            "   tempos o acento (clique agudo) cai.\n\n"
-            "6. Janela do Equalizador: 5 bandas de frequência + slider\n"
+            "5. \"🥁 Metrônomo\" (menu superior): as batidas tocam SEMPRE\n"
+            "   sincronizadas com a música em reprodução (BPM da música ×\n"
+            "   velocidade do Equalizador — não há controle manual de BPM).\n"
+            "   O combobox \"Compasso\" (2/4, 3/4, 4/4, 5/4, 6/8, 7/8) define\n"
+            "   em quais tempos o acento (clique agudo) cai.\n\n"
+            "6. Janela do Equalizador: 5 bandas de frequência com sliders\n"
+            "   VERTICAIS (±12 dB, cada um de cima para baixo) + slider\n"
             "   \"Velocidade\" (0,5x–2x, time-stretch que NÃO altera o tom)\n"
             "   com BPM efetivo ao lado + slider \"Pitch\" (±12 semitons,\n"
-            "   altera o tom SEM mudar a velocidade).\n\n"
+            "   altera o tom SEM mudar a velocidade). O botão \"Reset\" volta\n"
+            "   TUDO ao padrão: 0 dB nas bandas, 1,0x de velocidade e 0 st.\n\n"
             "CONFIGURAÇÕES\n"
             "─────────\n"
             "• Pasta de saída: padrão é <pasta do app>\\stems\\<música>\\<modelo>.\n"
@@ -788,13 +879,104 @@ class App(ctk.CTk):
             self._log("Sem GPU CUDA disponível: a separação rodará em CPU (mais lenta).")
         self.after(0, lambda: self.lbl_hw.configure(text=txt))
 
+    # ---------------- drag & drop (Win32 puro) ----------------
+    def _habilitar_dropfiles(self, raiz):
+        """Ativa drag&drop em toda a árvore de widgets (subclass por HWND)."""
+        if not _EH_WIN:
+            return
+        self._subtree_dnd(raiz)
+
+    def _subtree_dnd(self, w):
+        try:
+            hwnd = int(w.winfo_id())
+        except Exception:
+            hwnd = 0
+        if hwnd:
+            self._subclassar_hwnd(hwnd)
+        try:
+            filhos = w.winfo_children()
+        except Exception:
+            return
+        for f in filhos:
+            self._subtree_dnd(f)
+
+    def _subclassar_hwnd(self, hwnd: int):
+        if hwnd in self._old_wndprocs:
+            return
+        try:
+            _shell32.DragAcceptFiles(ctypes.c_void_p(hwnd), True)
+            old = _user32.SetWindowLongPtrW(ctypes.c_void_p(hwnd), _GWLP_WNDPROC,
+                                            ctypes.cast(self._dnd_cb, ctypes.c_void_p))
+            if old:
+                self._old_wndprocs[hwnd] = old
+        except Exception:
+            pass
+
+    def _dnd_proc(self, hwnd, msg, wParam, lParam):
+        """WndProc compartilhado: captura WM_DROPFILES, repassa o resto ao Tk."""
+        if msg == _WM_DROPFILES and wParam:
+            try:
+                self.after(0, self._processar_drop, int(wParam))
+            except Exception:
+                pass
+            return 0
+        old = self._old_wndprocs.get(int(hwnd), 0)
+        return _user32.CallWindowProcW(old, ctypes.c_void_p(hwnd), msg,
+                                       wParam, lParam)
+
+    def _processar_drop(self, hdrop: int):
+        """HDROP => caminhos; carrega o primeiro arquivo solto."""
+        if not _EH_WIN:
+            return
+        try:
+            n = _shell32.DragQueryFileW(ctypes.c_void_p(hdrop), 0xFFFFFFFF, None, 0)
+            for i in range(int(n)):
+                buf = ctypes.create_unicode_buffer(512)
+                _shell32.DragQueryFileW(ctypes.c_void_p(hdrop), i, buf, 512)
+                caminho = buf.value.strip()
+                if caminho and os.path.isfile(caminho):
+                    self._carregar_arquivo_externo(caminho)
+                    return
+        except Exception:
+            pass
+        finally:
+            try:
+                _shell32.DragFinish(ctypes.c_void_p(hdrop))
+            except Exception:
+                pass
+
     # ---------------- separação ----------------
+    def _set_btn_enviar_enviar(self):
+        """Botão volta ao estado 'Enviar' (azul do tema)."""
+        try:
+            self.btn_enviar.configure(text="🚀  Enviar", state="normal",
+                                      fg_color=("#3B8ED0", "#1F6AA5"),
+                                      hover_color=("#36719F", "#144870"))
+        except Exception:
+            pass
+
+    def _set_btn_enviar_cancelar(self):
+        """Botão vira 'Cancelar' (vermelho) enquanto separa."""
+        try:
+            self.btn_enviar.configure(text="✖  Cancelar", state="normal",
+                                      fg_color="#8a2f2f", hover_color="#6e2525")
+        except Exception:
+            pass
+
+    def _enviar_ou_cancelar(self):
+        """Botão Enviar/Cancelar: inicia a separação ou desiste dela."""
+        if self._sep_proc is not None and self._sep_proc.poll() is None:
+            self._cancelar_separacao()
+        else:
+            self._iniciar_separacao()
+
     def _iniciar_separacao(self):
         entrada = self.arquivo_entrada.get().strip()
         if not entrada or not os.path.isfile(entrada):
-            self.status_var.set("⚠️  Escolha um arquivo de áudio válido primeiro.")
+            self.status_var.set("⚠️  Escolha um arquivo de áudio válido primeiro "
+                               "(botão \"Abrir música\" ou arraste um arquivo).")
             return
-        if self.thread_sep and self.thread_sep.is_alive():
+        if self._sep_proc is not None and self._sep_proc.poll() is None:
             self.status_var.set("⏳ Separação já em andamento…")
             return
         # Garante que a capa do MP3 seja carregada mesmo se a separação for
@@ -817,28 +999,99 @@ class App(ctk.CTk):
                 disp = "Somente CPU"
 
         self._set_progresso(0.0)
-        self.status_var.set("Carregando música e preparando separação…")
+        self.status_var.set("Separando… (clique em \"Cancelar\" para desistir)")
         self._limpar_stems()
+        self._sep_cancelado = False
+        self._set_btn_enviar_cancelar()
 
-        self.thread_sep = threading.Thread(
-            target=self._separar_bg, args=(entrada, saida, modelo, disp),
-            daemon=True,
-        )
-        self.thread_sep.start()
-
-    def _separar_bg(self, entrada, saida, modelo, disp):
+        # A separação roda em PROCESSO FILHO (--separar-bg): só assim o botão
+        # "Cancelar" interrompe de verdade a conversão no meio (um thread
+        # Python não pode ser abortado no meio de um cálculo do torch). O
+        # filho imprime o progresso no stdout; o pai lê e alimenta a barra.
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--separar-bg", entrada, saida, modelo, disp]
+        else:
+            cmd = [sys.executable, os.path.abspath(__file__),
+                   "--separar-bg", entrada, saida, modelo, disp]
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        flags = 0
+        if _EH_WIN:
+            flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
-            import demucs.separate
-            args = ["-n", modelo, "-o", saida, "--filename", "{stem}.{ext}"]
-            if disp == "Somente CPU":
-                args += ["-d", "cpu"]
-            args.append(entrada)
+            self._sep_proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=env, creationflags=flags)
+        except Exception as e:
+            self._sep_proc = None
+            self._set_btn_enviar_enviar()
+            self._separacao_erro(str(e))
+            return
+        threading.Thread(target=self._ler_progresso_filho, daemon=True).start()
+        threading.Thread(target=self._aguardar_separacao, args=(self._sep_gen,),
+                         daemon=True).start()
 
-            self._log(f"— Separando com modelo {modelo} (dispositivo: {disp}) …")
-            with contextlib.redirect_stdout(_QueueWriter(self._log)), \
-                 contextlib.redirect_stderr(_QueueWriter(self._log)):
-                demucs.separate.main(args)
+    def _cancelar_separacao(self):
+        """Cancela a separação em andamento (mata o processo filho)."""
+        proc = self._sep_proc
+        if proc is None or proc.poll() is not None:
+            return
+        self._sep_cancelado = True
+        self.status_var.set("🚫 Cancelando separação…")
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except Exception:
+                proc.kill()
+        except Exception:
+            pass
 
+    def _ler_progresso_filho(self):
+        """Lê o stdout do processo filho e alimenta a barra de progresso.
+        Decode incremental UTF-8 (chunks podem cortar caracteres no meio)."""
+        proc = self._sep_proc
+        if proc is None or proc.stdout is None:
+            return
+        writer = _QueueWriter(self._log)
+        dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        try:
+            while True:
+                chunk = proc.stdout.read1(4096)
+                if not chunk:
+                    break
+                texto = dec.decode(chunk)
+                if texto:
+                    writer.write(texto)
+        except Exception:
+            pass
+        finally:
+            try:
+                resto = dec.decode(b"", True)
+                if resto:
+                    writer.write(resto)
+                writer.flush()
+            except Exception:
+                pass
+
+    def _aguardar_separacao(self, gen: int):
+        """Espera o processo filho terminar e mostra o resultado."""
+        proc = self._sep_proc
+        if proc is None:
+            return
+        try:
+            codigo = proc.wait()
+        except Exception:
+            codigo = 1
+        if gen != self._sep_gen:
+            return  # waiter de uma separação mais antiga; ignora
+        self._sep_proc = None
+        self._set_btn_enviar_enviar()
+        if self._sep_cancelado:
+            self._set_progresso(0.0)
+            self.status_var.set("🚫 Separação cancelada pelo usuário.")
+            return
+        if codigo == 0:
+            saida = self.pasta_saida.get().strip()
             stems = []
             for raiz, _, arquivos in os.walk(saida):
                 for f in arquivos:
@@ -846,10 +1099,8 @@ class App(ctk.CTk):
                         stems.append((os.path.splitext(f)[0], os.path.join(raiz, f)))
             stems.sort(key=lambda x: x[0])
             self.after(0, self._separacao_ok, stems, saida)
-        except Exception as e:
-            self._log("ERRO: " + str(e))
-            self._log(traceback.format_exc())
-            self.after(0, self._separacao_erro, str(e))
+        else:
+            self._separacao_erro(f"o processo de separação terminou com código {codigo}")
 
     def _separacao_ok(self, stems, pasta):
         self._set_progresso(1.0)
@@ -930,6 +1181,7 @@ class App(ctk.CTk):
         vol_stem.grid(row=0, column=1, padx=(0, 0))
         # Calcula os picos em segundo plano para não travar a UI
         threading.Thread(target=self._carregar_wave_bg, args=(caminho, wave), daemon=True).start()
+        self._habilitar_dropfiles(linha)  # drop também sobre a linha do stem
 
     def _carregar_wave_bg(self, caminho: str, wave):
         """Calcula os picos do arquivo em thread e desenha na UI via after()."""
@@ -1064,7 +1316,9 @@ class App(ctk.CTk):
                 except Exception:
                     ativo = False
             try:
-                led.configure(text_color=("#ff453a" if ativo else "#3a3f4b"))
+                # tuple (claro, escuro): apagado fica visível nos dois temas
+                led.configure(text_color=("#ff453a", "#ff453a") if ativo
+                              else ("#b8bfc9", "#3a3f4b"))
             except Exception:
                 pass
 
@@ -1279,23 +1533,31 @@ class App(ctk.CTk):
         ctk.CTkLabel(win, text="Equalizador — 5 bandas (±12 dB)",
                      font=ctk.CTkFont(size=14, weight="bold")
                      ).grid(row=1, column=0, columnspan=5, padx=14, pady=(2, 6), sticky="w")
+        # Sessão 31: sliders das bandas agora são VERTICAIS (tk.Scale
+        # orient=vertical), com as 5 bandas lado a lado — visual de
+        # equalizador gráfico (cada slider vai de cima para baixo).
         self._eq_sliders = []
         self._eq_lbls = []
-        for r, (nome_banda, _freq) in enumerate(BANDAS_EQ_UI, start=2):
-            ctk.CTkLabel(win, text=nome_banda, width=64, anchor="e",
-                         font=ctk.CTkFont(size=11)).grid(
-                row=r, column=0, padx=(14, 6), pady=4, sticky="e")
-            sl = ctk.CTkSlider(win, from_=-12, to=12, width=200,
-                               command=self._eq_mudou)
+        bandas = ctk.CTkFrame(win, fg_color="transparent")
+        bandas.grid(row=2, column=0, columnspan=5, padx=14, pady=(6, 2))
+        for i, (nome_banda, _freq) in enumerate(BANDAS_EQ_UI):
+            col = ctk.CTkFrame(bandas, fg_color="transparent")
+            col.grid(row=0, column=i, padx=10, pady=2)
+            lbl = ctk.CTkLabel(col, text=self._fmt_db(0), width=56, anchor="center",
+                               text_color="gray", font=ctk.CTkFont(size=10))
+            lbl.grid(row=0, column=0)
+            sl = tk.Scale(col, from_=-12, to=12, resolution=1, orient="vertical",
+                          showvalue=0, bd=0, highlightthickness=0, length=170,
+                          command=self._eq_mudou)
             sl.set(0)
-            sl.grid(row=r, column=1, padx=6, pady=4, sticky="ew")
-            lbl = ctk.CTkLabel(win, text=self._fmt_db(0), width=64, anchor="w",
-                               text_color="gray", font=ctk.CTkFont(size=11))
-            lbl.grid(row=r, column=2, padx=(6, 14), pady=4, sticky="w")
+            sl.grid(row=1, column=0, pady=(4, 2))
+            ctk.CTkLabel(col, text=nome_banda, font=ctk.CTkFont(size=10)
+                         ).grid(row=2, column=0)
             self._eq_sliders.append(sl)
             self._eq_lbls.append(lbl)
+        self._estilizar_sliders_eq()
         # --- Velocidade (time-stretch WSOLA: muda duração, NÃO muda tom) ---
-        r_vel = len(BANDAS_EQ_UI) + 2
+        r_vel = 3  # as 5 bandas verticais ocupam a row 2
         sep = ctk.CTkFrame(win, height=1, fg_color=("gray70", "gray30"))
         sep.grid(row=r_vel, column=0, columnspan=5, sticky="ew", padx=14, pady=(8, 2))
         # Sessão 26: velocidade e pitch usam a MESMA estrutura de colunas
@@ -1357,6 +1619,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(rodape, text="Aplica ao áudio ao soltar o slider",
                      text_color="gray", font=ctk.CTkFont(size=10)
                      ).grid(row=0, column=1, columnspan=2, sticky="e")
+        self._habilitar_dropfiles(win)
         win.protocol("WM_DELETE_WINDOW", self._eq_fechar)
 
     def _eq_mudou(self, _valor=None):
@@ -1404,10 +1667,36 @@ class App(ctk.CTk):
             pass
 
     def _eq_reset(self):
-        """Botão Reset: todos os sliders voltam a 0 dB."""
+        """Botão Reset (sessão 31): bandas voltam a 0 dB, velocidade a 1,0x
+        e pitch a 0 st."""
         for s in self._eq_sliders:
             s.set(0)
         self._eq_mudou()  # CTk: slider.set() não dispara command => chamar aqui
+        self._vel_mudou(0)    # velocidade volta a 1,0x
+        self._pitch_mudou(0)  # pitch volta a 0 st
+
+    def _estilizar_sliders_eq(self):
+        """Pinta os tk.Scale verticais das bandas com as cores do tema atual
+        (bg = fundo real da janela do EQ; fg = azul de destaque)."""
+        if not self._eq_sliders or self._eq_win is None:
+            return
+        light = self._tema_atual == "light"
+        try:
+            fg_win = self._eq_win.cget("fg_color")
+            if isinstance(fg_win, (tuple, list)):
+                bg = fg_win[0] if light else fg_win[1]
+            else:
+                bg = fg_win
+        except Exception:
+            bg = "gray92" if light else "gray14"
+        trough = "gray82" if light else "gray28"
+        fg = "#0969da" if light else "#3B8ED0"
+        for sl in self._eq_sliders:
+            try:
+                sl.configure(bg=bg, troughcolor=trough, fg=fg,
+                            sliderrelief="flat")
+            except Exception:
+                pass
 
     def _eq_fechar(self):
         if self._eq_aplicando_id is not None:
@@ -1468,31 +1757,13 @@ class App(ctk.CTk):
         win.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(win, text="Metrônomo",
                      font=ctk.CTkFont(size=14, weight="bold")
-                     ).grid(row=0, column=0, columnspan=3, padx=14, pady=(12, 6), sticky="w")
-        # BPM
-        ctk.CTkLabel(win, text="BPM", width=64, anchor="e",
-                     font=ctk.CTkFont(size=11)).grid(
-            row=1, column=0, padx=(14, 6), pady=4, sticky="e")
-        self._met_bpm_slider = ctk.CTkSlider(win, from_=40, to=240,
-                                              command=self._met_bpm_mudou)
-        self._met_bpm_slider.set(self._met_bpm)
-        self._met_bpm_slider.grid(row=1, column=1, padx=6, pady=4, sticky="ew")
-        # Caixa de texto para o valor EXATO do BPM (pedido do usuário, sessão
-        # 26): digite e aperte Enter (ou clique fora) para aplicar. Mantém
-        # sincronia com o slider nos dois sentidos.
-        self._met_bpm_entry = ctk.CTkEntry(win, width=56, justify="center",
-                                            font=ctk.CTkFont(family="Consolas",
-                                                            size=11, weight="bold"))
-        self._met_bpm_entry.insert(0, str(self._met_bpm))
-        self._met_bpm_entry.grid(row=1, column=2, padx=(6, 14), pady=4, sticky="w")
-        self._met_bpm_entry.bind("<Return>", self._met_bpm_entry_confirmado)
-        self._met_bpm_entry.bind("<FocusOut>", self._met_bpm_entry_confirmado)
-        try:
-            self._met_bpm_entry.configure(
-                validate="key",
-                validatecommand=(self.register(self._met_bpm_entry_validar), "%P"))
-        except Exception:
-            pass
+                     ).grid(row=0, column=0, columnspan=3, padx=14, pady=(12, 4), sticky="w")
+        # Sessão 31: o metrônomo NÃO tem mais controle de BPM — ele segue
+        # SEMPRE o BPM da música em reprodução (× a velocidade do Equalizador).
+        self._met_info_lbl = ctk.CTkLabel(win, text=self._met_txt_sync(),
+                                           text_color="gray", font=ctk.CTkFont(size=11))
+        self._met_info_lbl.grid(row=1, column=0, columnspan=3, padx=14,
+                                pady=(0, 6), sticky="w")
         # Compasso/acento (sessão 29): combobox com os tipos de compasso;
         # a acentuação das batidas segue o compasso escolhido.
         ctk.CTkLabel(win, text="Compasso", width=64, anchor="e",
@@ -1521,52 +1792,11 @@ class App(ctk.CTk):
                                        fg_color="#1f538d", hover_color="#3a7ec8",
                                        command=self._met_alternar)
         self._met_btn.grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(rodape, text="Toca junto com a música em reprodução",
+        ctk.CTkLabel(rodape, text="As batidas seguem o BPM da música e a velocidade do Equalizador",
                      text_color="gray", font=ctk.CTkFont(size=10)
                      ).grid(row=0, column=1, columnspan=2, sticky="e")
+        self._habilitar_dropfiles(win)
         win.protocol("WM_DELETE_WINDOW", self._met_fechar)
-
-    def _met_bpm_mudou(self, v):
-        self._met_bpm = int(round(float(v)))
-        self._met_sync_entry_bpm()
-        self._met_reanc = True  # novo BPM => grade recomeça do instante atual
-
-    def _met_bpm_entry_validar(self, novo: str) -> bool:
-        """Validação da caixa de texto do BPM: aceita vazio ou só dígitos."""
-        return novo == "" or novo.isdigit()
-
-    def _met_sync_entry_bpm(self):
-        """Reflete o BPM atual na caixa de texto (slider => entry)."""
-        ent = self._met_bpm_entry
-        if ent is None:
-            return
-        try:
-            if ent.winfo_exists():
-                ent.delete(0, "end")
-                ent.insert(0, str(self._met_bpm))
-        except Exception:
-            pass
-
-    def _met_bpm_entry_confirmado(self, _event=None):
-        """Usuário digitou o BPM exato: valida (40–240) e aplica, sincronizando
-        slider + estado (entry => slider)."""
-        ent = self._met_bpm_entry
-        if ent is None:
-            return
-        try:
-            txt = ent.get().strip()
-            bpm = int(float(txt)) if txt else self._met_bpm
-        except Exception:
-            bpm = self._met_bpm
-        bpm = max(40, min(240, bpm))
-        self._met_bpm = bpm
-        self._met_sync_entry_bpm()
-        try:
-            if self._met_bpm_slider is not None and self._met_bpm_slider.winfo_exists():
-                self._met_bpm_slider.set(bpm)  # CTk: set() não dispara command
-        except Exception:
-            pass
-        self._met_reanc = True  # grade recomeça do instante atual
 
     def _met_compasso_mudou(self, nome: str):
         """Combobox de compasso: muda a acentuação das batidas ao vivo."""
@@ -1589,6 +1819,11 @@ class App(ctk.CTk):
     def _met_iniciar(self):
         if self._met_ativo:
             return
+        if not self._bpm_base:
+            self.status_var.set("⚠️  Abra uma música primeiro: o metrônomo "
+                               "sincroniza com o BPM dela.")
+            return
+        self._met_bpm = self._bpm_base  # grade sempre no BPM da música atual
         _timer_precisao(True)  # sleep() ~15,6 ms => ~1 ms (Windows)
         # Sons de clique: agudo a cada 4 tempos (acento), grave nos demais.
         # Regenerados a cada início => sempre no formato atual do mixer.
@@ -1700,8 +1935,7 @@ class App(ctk.CTk):
             except Exception:
                 pass
             self._met_win = None
-        self._met_bpm_slider = None
-        self._met_bpm_entry = None
+        self._met_info_lbl = None
         self._met_vol_lbl = None
         self._met_btn = None
 
@@ -1761,9 +1995,38 @@ def _teste_headless(argv):
         fh.write("\n".join(linhas))
 
 
+def _separar_bg_cli(argv):
+    """Modo oculto do executável (sessão 31): roda a separação e sai.
+
+    argv = [entrada, saida, modelo, disp]. O progresso (tqdm) sai no
+    stdout/stderr, que o processo pai lê para alimentar a barra.
+    Rodar como processo_filho permite que o botão \"Cancelar\" do app
+    realmente interrompa a conversão no meio (proc.terminate())."""
+    entrada = argv[0]
+    saida = argv[1] if len(argv) > 1 else os.path.join(os.getcwd(), "saida")
+    modelo = argv[2] if len(argv) > 2 else "htdemucs"
+    disp = argv[3] if len(argv) > 3 else ""
+    os.makedirs(saida, exist_ok=True)
+    import demucs.separate
+    args = ["-n", modelo, "-o", saida, "--filename", "{stem}.{ext}"]
+    if disp == "Somente CPU":
+        args += ["-d", "cpu"]
+    args.append(entrada)
+    demucs.separate.main(args)
+
+
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "--teste-headless":
         _teste_headless(sys.argv[2:])
+        return
+    if len(sys.argv) >= 2 and sys.argv[1] == "--separar-bg":
+        try:
+            _separar_bg_cli(sys.argv[2:])
+        except SystemExit:
+            raise
+        except BaseException:
+            traceback.print_exc()
+            sys.exit(1)
         return
     app = App()
 
